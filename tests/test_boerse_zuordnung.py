@@ -256,6 +256,76 @@ class SpeicherUndApiTest(unittest.TestCase):
         self.assertEqual(bericht["zuordnungen"][0]["status"], "bestaetigt")
         self.assertEqual(bericht["zuordnungen"][0]["methode"], "txid_exakt")
 
+    def test_ausgegeben_im_verlauf_ist_kandidat(self):
+        import json
+        import tempfile
+        from pathlib import Path
+        from core.boerse import speicher
+        from core.boerse.zuordnung import aktualisiere_zuordnungen, sammeln_empfaenge
+        from core.boerse.modell import ParseErgebnis
+
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        ex = Path(tmp.name) / "ex"
+        utxo_dir = Path(tmp.name) / "utxo"
+        ex.mkdir()
+        utxo_dir.mkdir()
+        buchung = _aus("LSYN-ALT", -500_000, konto="kraken", zeit=T0)
+        speicher.importiere_ergebnis(
+            ParseErgebnis((buchung,), (), "ledgers", "d1"),
+            name="Kraken", slug="kraken", cache_dir=ex,
+        )
+        # Leeres Wallet: Bestand ohne UTXO, Empfang nur noch im Verlauf.
+        (utxo_dir / "aabbccddaabbccddaabbccddaabbccdd.json").write_text(
+            json.dumps({"utxos": []}), encoding="utf-8",
+        )
+        (utxo_dir / "aabbccddaabbccddaabbccddaabbccdd_verlauf.json").write_text(
+            json.dumps({
+                "eintraege": [{
+                    "txid": KETTE, "vout": 1, "value": 500_000,
+                    "address": BIP84_RECEIVE_0,
+                    "spent": True,
+                    "spent_txid": DRITTER,
+                    "status": {"block_time": T0 + 3600},
+                }],
+            }),
+            encoding="utf-8",
+        )
+        emp = sammeln_empfaenge(utxo_dir)
+        self.assertEqual(len(emp), 1)
+        self.assertEqual(emp[0].vout, 1)
+        bericht = aktualisiere_zuordnungen("kraken", ex, utxo_dir)
+        self.assertEqual(len(bericht["zuordnungen"]), 1)
+        self.assertEqual(bericht["zuordnungen"][0]["status"], "vorschlag")
+        self.assertEqual(bericht["zuordnungen"][0]["methode"], "betrag_zeit")
+        self.assertEqual(bericht["luecken"], [])
+
+    def test_blockhoehe_ohne_zeit_wird_aus_header_cache(self):
+        import json
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from core.boerse.zuordnung import sammeln_empfaenge
+
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        utxo_dir = Path(tmp.name)
+        (utxo_dir / "aabbccddaabbccddaabbccddaabbccdd_verlauf.json").write_text(
+            json.dumps({
+                "eintraege": [{
+                    "txid": KETTE, "vout": 0, "value": 500_000,
+                    "address": BIP84_RECEIVE_0,
+                    "status": {"block_height": 800_000, "block_time": None},
+                }],
+            }),
+            encoding="utf-8",
+        )
+        with patch("core.xpub_cache.load_cached_block_time", return_value=T0 + 120) as lade:
+            emp = sammeln_empfaenge(utxo_dir)
+        lade.assert_called_once_with(800_000)
+        self.assertEqual(len(emp), 1)
+        self.assertEqual(emp[0].zeit_ts, T0 + 120)
+
     def test_tax_eintrag_bleibt_in_datum_und_grundlage_unveraendert(self):
         from datetime import datetime, timezone
         from core.tax import Eingang, GRUNDLAGE_OUTPUT

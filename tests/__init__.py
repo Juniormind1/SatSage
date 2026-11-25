@@ -22,6 +22,9 @@ from core.env_scramble import clear_session_key  # noqa: E402
 
 env_bootstrap.ENV_FILE = _LEER
 clear_session_key()
+from core.log_redaktion import datei_log_aus  # noqa: E402
+
+datei_log_aus()
 _main = sys.modules.get("main")
 if _main is not None:
     _main.ENV_FILE = _LEER

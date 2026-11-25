@@ -422,6 +422,9 @@ function boerseStatusText(z) {
   if (z.status === "bestaetigt" && z.bestaetigt_durch === "auto") {
     return t("sources.exchangeStatus.auto");
   }
+  if (z.status === "bestaetigt" && z.bestaetigt_durch === "automatch") {
+    return t("sources.exchangeStatus.automatch");
+  }
   if (z.status === "bestaetigt" && z.bestaetigt_durch === "txid_exakt") {
     return t("sources.exchangeStatus.txid");
   }
@@ -478,6 +481,8 @@ function zeichneBoersenZuordnungText(e, z) {
     meta.push(t("sources.exchangeDelta", { sats: String(z.betrag_delta_sats), fee: geb }));
   }
   meta.push(boerseMethodeText(z.methode));
+  if (z.blockfenster === true) meta.push(t("sources.exchangeOneBlock"));
+  if (z.eingang === "kette") meta.push(t("sources.exchangeSameSender"));
   meta.push(boerseStatusText(z));
   if (z.auto_grund && z.bestaetigt_durch === "auto") {
     const gkey = "sources.exchangeAutoGrund." + z.auto_grund;
@@ -503,7 +508,21 @@ function zeichneBoersenZuordnungen(stand) {
   auffrischen.id = "boerse-zuordnung-refresh";
   auffrischen.textContent = t("sources.exchangeAssignRefresh");
   auffrischen.addEventListener("click", aktualisiereBoersenZuordnungen);
-  kasten.append(auffrischen);
+  const sicher = listen.reduce(
+    (n, e) => n + (e.zuordnungen || []).filter((z) => z.sicher).length,
+    0,
+  );
+  const automatch = document.createElement("button");
+  automatch.type = "button";
+  automatch.className = "knopf knopf-klein";
+  automatch.id = "boerse-zuordnung-automatch";
+  automatch.disabled = sicher === 0;
+  automatch.title = t("sources.exchangeAutomatchTitle");
+  automatch.textContent = sicher
+    ? t("sources.exchangeAutomatchCount", { anzahl: formatZahl(sicher) })
+    : t("sources.exchangeAutomatch");
+  automatch.addEventListener("click", automatchBoersenZuordnungen);
+  kasten.append(auffrischen, automatch);
   let irgendwelche = false;
   for (const e of listen) {
     for (const z of e.zuordnungen || []) {
@@ -548,12 +567,27 @@ async function aktualisiereBoersenZuordnungen() {
     const erg = await api("/exchange-reports/zuordnungen/vorschlagen", {
       methode: "POST",
       daten: {},
-      timeoutMs: 60_000,
+      timeoutMs: 120_000,
     });
     const luecken = (erg.exchanges || []).reduce((n, e) => n + (e.luecken || []).length, 0);
     const hop = (erg.exchanges || []).reduce((n, e) => n + (e.kein_hop || []).length, 0);
     if (luecken) meldung(t("sources.exchangeLuecken", { anzahl: formatZahl(luecken) }), "info");
     if (hop) meldung(t("sources.exchangeKeinHop", { anzahl: formatZahl(hop) }), "info");
+    await ladeBoersenZuordnungen();
+  } catch (fehler) {
+    meldung(fehler.message, "krit");
+  }
+}
+
+async function automatchBoersenZuordnungen() {
+  try {
+    const erg = await api("/exchange-reports/zuordnungen/automatch", {
+      methode: "POST",
+      daten: {},
+      timeoutMs: 120_000,
+    });
+    const n = (erg.exchanges || []).reduce((s, e) => s + Number(e.bestaetigt || 0), 0);
+    meldung(t("sources.exchangeAutomatchDone", { anzahl: formatZahl(n) }), n ? "gut" : "info");
     await ladeBoersenZuordnungen();
   } catch (fehler) {
     meldung(fehler.message, "krit");

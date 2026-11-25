@@ -17,6 +17,7 @@ from decimal import Decimal, InvalidOperation, ROUND_FLOOR
 from typing import Iterable
 
 LOGGER_NAME = "satsage.boerse"
+DATEI_NAME = "boerse.log"
 
 # Präfixe nach BIP-32 / SLIP-132, öffentlich und privat.
 _RE_XPUB = re.compile(
@@ -333,11 +334,37 @@ class RedaktionsFilter(logging.Filter):
         return True
 
 
+def datei_log_aus() -> None:
+    """Tests: kein Schreiben nach ``logs/boerse.log``."""
+    logging.getLogger(LOGGER_NAME)._satsage_boerse_datei_aus = True  # type: ignore[attr-defined]
+
+
 def get_logger(name: str = LOGGER_NAME) -> logging.Logger:
     log = logging.getLogger(name)
     if not any(isinstance(f, RedaktionsFilter) for f in log.filters):
         log.addFilter(RedaktionsFilter())
+    if name == LOGGER_NAME and not getattr(log, "_satsage_boerse_datei_aus", False):
+        _datei_handler(log)
     return log
+
+
+def _datei_handler(log: logging.Logger) -> None:
+    """Hängt ``logs/boerse.log`` einmal an. Fehler beim Öffnen bleiben still."""
+    if getattr(log, "_satsage_boerse_datei", False):
+        return
+    log._satsage_boerse_datei = True  # type: ignore[attr-defined]
+    try:
+        from core.paths import log_dir
+
+        ziel = log_dir() / DATEI_NAME
+        ziel.parent.mkdir(parents=True, exist_ok=True)
+        handler = logging.FileHandler(ziel, encoding="utf-8")
+    except OSError:
+        return
+    handler.setFormatter(logging.Formatter("%(asctime)s %(message)s", datefmt="%Y-%m-%d %H:%M:%S"))
+    log.addHandler(handler)
+    log.setLevel(logging.INFO)
+    log.propagate = False
 
 
 def schreibe(ereignis: str, /, *, stufe: int = logging.INFO, **felder: object) -> None:

@@ -118,6 +118,8 @@ def zuordnung_zu_dict(z: Zuordnung) -> dict:
         "bestaetigt_ts": z.bestaetigt_ts,
         "bestaetigt_durch": z.bestaetigt_durch,
         "auto_grund": z.auto_grund,
+        "blockfenster": z.blockfenster,
+        "eingang": z.eingang,
     }
 
 
@@ -133,6 +135,8 @@ def zuordnung_aus_dict(d: dict) -> Zuordnung:
         bestaetigt_ts=d.get("bestaetigt_ts"),
         bestaetigt_durch=d.get("bestaetigt_durch"),
         auto_grund=d.get("auto_grund"),
+        blockfenster=d.get("blockfenster"),
+        eingang=d.get("eingang"),
     )
 
 

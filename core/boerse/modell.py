@@ -79,6 +79,10 @@ class Zuordnung:
     bestaetigt_durch: str | None = None
     #: Kurzer Grund, warum automatisch bestätigt wurde. Ohne Kennungen.
     auto_grund: str | None = None
+    #: True, wenn die Börsenzeit zwischen vorherigem und folgendem Block liegt.
+    blockfenster: bool | None = None
+    #: kette | fremd | unbekannt — Absender gegenüber den engen Treffern.
+    eingang: str | None = None
 
 
 class FormatFehler(ValueError):

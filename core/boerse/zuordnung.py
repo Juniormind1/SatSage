@@ -36,6 +36,7 @@ class KettenEmpfang:
     adresse: str | None = None
     eigene_eingaenge: bool = False
     wallet: str | None = None
+    hoehe: int | None = None
 
 
 @dataclass(frozen=True)
@@ -60,6 +61,8 @@ def schlage_vor(
     empfange: list[KettenEmpfang] | tuple[KettenEmpfang, ...],
     bestehend: list[Zuordnung] | tuple[Zuordnung, ...] = (),
     schwellen: Schwellen | None = None,
+    blockzeit_fn=None,
+    tx_fn=None,
 ) -> ZuordnungLauf:
     """Ordnet Auszahlungen Empfängen zu. Bestehende Entscheidungen bleiben."""
     s = schwellen or standard_schwellen()
@@ -124,8 +127,9 @@ def schlage_vor(
             if z.status == "bestaetigt":
                 belegt.add((z.txid, z.vout))
 
+    merken: dict[tuple[str, str], list[KettenEmpfang]] = {}
     for b in ohne_txid + rest:
-        z, q, luecke = _adresse_oder_zeit(b, empfange, belegt, kandidaten, s)
+        z, q, luecke = _adresse_oder_zeit(b, empfange, belegt, kandidaten, s, merken=merken)
         if z:
             zuordnungen.append(z)
             belegt.add((z.txid, z.vout))
@@ -134,6 +138,10 @@ def schlage_vor(
         elif luecke:
             luecken.append(b.ref)
 
+    _verfeinere(
+        buchungen, empfange, zuordnungen, quarantaene, belegt, s, merken,
+        blockzeit_fn, tx_fn,
+    )
     lauf = ZuordnungLauf(tuple(zuordnungen), tuple(luecken), tuple(quarantaene), tuple(kein_hop))
     n_aus = sum(1 for b in buchungen if b.art is Art.BTC_AUSGANG)
     protokoll.nach_zuordnung(
@@ -149,9 +157,159 @@ def schlage_vor(
             str((q.get("grund") if isinstance(q, dict) else getattr(q, "grund", "")))
             for q in lauf.quarantaene
         ],
+        n_blockfenster=sum(1 for z in lauf.zuordnungen if z.blockfenster is True),
+        n_eingang_kette=sum(1 for z in lauf.zuordnungen if z.eingang == "kette"),
+        n_eingang_fremd=sum(
+            1 for q in lauf.quarantaene
+            if isinstance(q, dict) and q.get("grund") == "anderer Absender"
+        ),
         start=start,
     )
     return lauf
+
+
+def _blockfenster_von(b: Buchung, e: KettenEmpfang | None, blockzeit_fn) -> bool | None:
+    from core.boerse.eingang import im_blockfenster
+
+    if e is None or not e.hoehe or blockzeit_fn is None:
+        return None
+    block_ts = e.zeit_ts
+    if block_ts is None:
+        try:
+            block_ts = blockzeit_fn(int(e.hoehe))
+        except Exception:
+            block_ts = None
+    try:
+        prev_ts = blockzeit_fn(int(e.hoehe) - 1) if int(e.hoehe) > 1 else None
+        next_ts = blockzeit_fn(int(e.hoehe) + 1)
+    except Exception:
+        return None
+    return im_blockfenster(b.zeit_ts, block_ts, prev_ts, next_ts)
+
+
+def _info_fuer(txid: str, cache: dict, tx_fn):
+    key = txid.lower()
+    if key in cache:
+        return cache[key]
+    info = None
+    if tx_fn is not None:
+        try:
+            info = tx_fn(key)
+        except Exception:
+            info = None
+    cache[key] = info
+    return info
+
+
+def _verfeinere(
+    buchungen,
+    empfange,
+    zuordnungen: list[Zuordnung],
+    quarantaene: list[dict],
+    belegt: set[tuple[str, int]],
+    schwellen: Schwellen,
+    merken: dict[tuple[str, str], list[KettenEmpfang]],
+    blockzeit_fn,
+    tx_fn,
+) -> None:
+    """Annotiert das Blockfenster und sortiert über die Absender-Kette.
+
+    Die Kette entsteht nur aus eindeutigen Treffern, deren Börsenzeit
+    zwischen dem vorherigen und dem folgenden Block liegt. Ein eindeutiger
+    Betragstreffer außerhalb dieser Kette wird zur Quarantäne. Bei mehreren
+    Kandidaten bleibt nur der in der Kette, wenn die übrigen woanders herkommen.
+    """
+    from dataclasses import replace
+
+    from core.boerse.eingang import EingangInfo, cluster_txids, eingang_status
+
+    if blockzeit_fn is None and tx_fn is None:
+        return
+    nach_buchung = {(b.konto, b.ref): b for b in buchungen}
+    nach_empfang = {(e.txid.lower(), int(e.vout)): e for e in empfange}
+    infos: dict[str, EingangInfo] = {}
+    cache: dict = {}
+
+    def info(txid: str):
+        geladen = _info_fuer(txid, cache, tx_fn)
+        if isinstance(geladen, EingangInfo):
+            infos[txid.lower()] = geladen
+        return geladen if isinstance(geladen, EingangInfo) else None
+
+    samen: dict[str, EingangInfo] = {}
+    for z in list(zuordnungen):
+        if z.methode not in {"betrag_zeit", "adresse"}:
+            continue
+        if z.status not in {"vorschlag", "bestaetigt"}:
+            continue
+        if z.status == "bestaetigt" and z.bestaetigt_durch not in {None, "auto"}:
+            continue
+        b = nach_buchung.get((z.konto, z.auszahlung_ref))
+        e = nach_empfang.get((z.txid.lower(), int(z.vout)))
+        if b is None or _blockfenster_von(b, e, blockzeit_fn) is not True:
+            continue
+        geladen = info(z.txid)
+        if geladen is not None:
+            samen[z.txid.lower()] = geladen
+
+    cluster = cluster_txids(samen)
+
+    def status_von(txid: str) -> str:
+        return eingang_status(txid, info(txid), samen, cluster)
+
+    def anreichern(z: Zuordnung) -> Zuordnung:
+        b = nach_buchung.get((z.konto, z.auszahlung_ref))
+        e = nach_empfang.get((z.txid.lower(), int(z.vout)))
+        fenster = _blockfenster_von(b, e, blockzeit_fn) if b is not None else None
+        stand = status_von(z.txid) if z.methode in {"betrag_zeit", "adresse"} else None
+        if fenster is None and stand in {None, "unbekannt"}:
+            return z
+        return replace(z, blockfenster=fenster, eingang=stand)
+
+    behalten: list[Zuordnung] = []
+    for z in zuordnungen:
+        if z.methode not in {"betrag_zeit", "adresse"} or z.status not in {"vorschlag", "bestaetigt"}:
+            behalten.append(z)
+            continue
+        if z.status == "bestaetigt" and z.bestaetigt_durch not in {None, "auto"}:
+            behalten.append(z)
+            continue
+        stand = status_von(z.txid)
+        if stand == "fremd":
+            belegt.discard((z.txid.lower(), int(z.vout)))
+            quarantaene.append({
+                "ref": z.auszahlung_ref,
+                "konto": z.konto,
+                "grund": "anderer Absender",
+            })
+            continue
+        behalten.append(anreichern(z))
+    zuordnungen[:] = behalten
+
+    for (konto, ref), liste in list(merken.items()):
+        if any(z.konto == konto and z.auszahlung_ref == ref for z in zuordnungen):
+            continue
+        klassen = [(e, status_von(e.txid)) for e in liste if (e.txid.lower(), int(e.vout)) not in belegt]
+        ketten = [e for e, stand in klassen if stand == "kette"]
+        unbekannt = [e for e, stand in klassen if stand == "unbekannt"]
+        if len(ketten) != 1 or unbekannt:
+            continue
+        b = nach_buchung.get((konto, ref))
+        if b is None:
+            continue
+        methode = "adresse" if (b.adresse and ketten[0].adresse == b.adresse) else "betrag_zeit"
+        z, q, _luecke = _entscheide_kandidat(b, [ketten[0]], methode, schwellen)
+        if z is None:
+            if q:
+                quarantaene.append(q)
+            continue
+        z = anreichern(z)
+        zuordnungen.append(z)
+        belegt.add((z.txid.lower(), int(z.vout)))
+        quarantaene[:] = [
+            q for q in quarantaene
+            if not (q.get("konto") == konto and q.get("ref") == ref and q.get("grund") == "mehrere Kandidaten")
+        ]
 
 
 def _txid_gruppe(
@@ -255,6 +413,7 @@ def _adresse_oder_zeit(
     belegt: set[tuple[str, int]],
     kandidaten: list[int] | None = None,
     schwellen: Schwellen | None = None,
+    merken: dict[tuple[str, str], list[KettenEmpfang]] | None = None,
 ) -> tuple[Zuordnung | None, dict | None, bool]:
     s = schwellen or standard_schwellen()
     # Adresse zuerst, sonst Betrag+Zeit — gleiches Vorgehen wie bisher, nur mit Schwellen.
@@ -265,6 +424,8 @@ def _adresse_oder_zeit(
         if len(nach_adr) == 1:
             return _entscheide_kandidat(b, nach_adr, "adresse", s)
         if len(nach_adr) > 1:
+            if merken is not None:
+                merken[(b.konto, b.ref)] = list(nach_adr)
             _kalibrier_log(b, nach_adr, "adresse", "verworfen", s)
             return None, {"ref": b.ref, "konto": b.konto, "grund": "mehrere Kandidaten"}, False
     zeit = _kandidaten(b, empfange, belegt, s, nur_adresse=False)
@@ -276,6 +437,8 @@ def _adresse_oder_zeit(
         methode = "adresse" if (b.adresse and zeit[0].adresse == b.adresse) else "betrag_zeit"
         return _entscheide_kandidat(b, zeit, methode, s)
     if len(zeit) > 1:
+        if merken is not None:
+            merken[(b.konto, b.ref)] = list(zeit)
         _kalibrier_log(b, zeit, "betrag_zeit", "verworfen", s)
         return None, {"ref": b.ref, "konto": b.konto, "grund": "mehrere Kandidaten"}, False
     return None, None, True
@@ -341,6 +504,8 @@ def setze_status(
     vout: int | None = None,
     sats_onchain: int | None = None,
     methode: str | None = None,
+    durch: str | None = None,
+    auto_grund: str | None = None,
 ) -> list[Zuordnung]:
     if status not in {"bestaetigt", "abgelehnt", "vorschlag"}:
         raise ValueError("Unbekannter Zuordnungsstatus.")
@@ -349,7 +514,7 @@ def setze_status(
     for z in zuordnungen:
         if z.konto == konto and z.auszahlung_ref == auszahlung_ref:
             gefunden = True
-            durch = "manuell" if status == "bestaetigt" else None
+            durch_wert = (durch or "manuell") if status == "bestaetigt" else None
             aus.append(Zuordnung(
                 konto=z.konto,
                 auszahlung_ref=z.auszahlung_ref,
@@ -359,8 +524,10 @@ def setze_status(
                 methode=methode or z.methode,
                 status=status,
                 bestaetigt_ts=bestaetigt_ts if status == "bestaetigt" else None,
-                bestaetigt_durch=durch,
-                auto_grund=None,
+                bestaetigt_durch=durch_wert,
+                auto_grund=auto_grund if status == "bestaetigt" else None,
+                blockfenster=z.blockfenster,
+                eingang=z.eingang,
             ))
             _entscheidung_log(z, status)
         else:
@@ -400,8 +567,95 @@ def nach_outpoint(zuordnungen: list[Zuordnung] | tuple[Zuordnung, ...]) -> dict[
 
 
 
+def _hoehe(zeile: dict) -> int | None:
+    status = zeile.get("status") if isinstance(zeile.get("status"), dict) else {}
+    for wert in (status.get("block_height"), zeile.get("height"), zeile.get("block_height")):
+        if wert is None or wert == "":
+            continue
+        try:
+            hoehe = int(wert)
+        except (TypeError, ValueError):
+            continue
+        if hoehe > 0:
+            return hoehe
+    return None
+
+
+def _blockzeit(zeile: dict) -> int | None:
+    """Blockzeit der Zeile, sonst aus der Blockhöhe im Header-Cache.
+
+    Der BIP-158-Verlauf schreibt ``block_height`` und lässt
+    ``block_time`` leer, wenn der Header noch nicht da war. Ohne Zeit
+    fällt jeder Betragsvergleich durchs Fenster.
+    """
+    status = zeile.get("status") if isinstance(zeile.get("status"), dict) else {}
+    try:
+        zeit = int(status.get("block_time") or 0) or None
+    except (TypeError, ValueError):
+        zeit = None
+    if zeit:
+        return zeit
+    try:
+        hoehe = int(status.get("block_height") or zeile.get("height") or 0)
+    except (TypeError, ValueError):
+        return None
+    if hoehe <= 0:
+        return None
+    try:
+        from core.xpub_cache import load_cached_block_time
+        return load_cached_block_time(hoehe)
+    except Exception:
+        return None
+
+
+def _empfang_aus_zeile(zeile: dict) -> KettenEmpfang | None:
+    """Ein eigener Output, ob noch unspent oder schon ausgegeben."""
+    tid = str(zeile.get("txid") or "").strip().lower()
+    if len(tid) != 64:
+        return None
+    try:
+        vout = int(zeile.get("vout", -1))
+        sats = int(zeile.get("value", 0))
+    except (TypeError, ValueError):
+        return None
+    if vout < 0 or sats < 0:
+        return None
+    zeit = _blockzeit(zeile)
+    wallet = str(zeile.get("wallet") or zeile.get("_wallet_fallback") or "").strip() or None
+    adresse = str(zeile.get("address") or "").strip() or None
+    return KettenEmpfang(
+        txid=tid,
+        vout=vout,
+        sats=sats,
+        zeit_ts=zeit,
+        adresse=adresse,
+        wallet=wallet,
+        hoehe=_hoehe(zeile),
+    )
+
+
+def _nimm_empfang(
+    treffer: list[KettenEmpfang],
+    gesehen: set[tuple[str, int]],
+    zeile: dict,
+) -> None:
+    empfang = _empfang_aus_zeile(zeile)
+    if empfang is None or (empfang.txid, empfang.vout) in gesehen:
+        return
+    gesehen.add((empfang.txid, empfang.vout))
+    treffer.append(empfang)
+
+
 def sammeln_empfaenge(utxo_cache_dir: "Path | None" = None) -> list[KettenEmpfang]:
-    """Liest eigene Empfangs-Outputs aus dem UTXO-Cache (unspent)."""
+    """Eigene Empfänge aus UTXO-Cache und Verlauf, auch schon ausgegebene.
+
+    Der UTXO-Cache kennt nur den heutigen Bestand. Eine Kraken-Auszahlung
+    in ein inzwischen leeres Wallet steht dort nicht mehr. Der Verlauf
+    hält denselben Empfang mit ``spent``. Fremde Zwischenstationen
+    dazwischen bleiben außen: nur Outputs, die ein eigenes Wallet
+    empfangen hat.
+    """
+    import json
     from pathlib import Path
 
     from core import xpub_cache
@@ -415,41 +669,31 @@ def sammeln_empfaenge(utxo_cache_dir: "Path | None" = None) -> list[KettenEmpfan
     for pfad in sorted(cache.glob("*.json")):
         if pfad.name == EXTERNAL_ADDRESS_CACHE_NAME:
             continue
+        if pfad.name.endswith("_verlauf.json") or pfad.name.endswith("_alter.json"):
+            continue
         try:
-            import json
             daten = json.loads(pfad.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
         if not isinstance(daten, dict):
             continue
         for utxo in daten.get("utxos") or []:
-            if not isinstance(utxo, dict):
-                continue
-            tid = str(utxo.get("txid") or "").strip().lower()
-            if len(tid) != 64:
-                continue
-            try:
-                vout = int(utxo.get("vout", -1))
-                sats = int(utxo.get("value", 0))
-            except (TypeError, ValueError):
-                continue
-            if vout < 0 or sats < 0 or (tid, vout) in gesehen:
-                continue
-            status = utxo.get("status") or {}
-            try:
-                zeit = int(status.get("block_time") or 0) or None
-            except (TypeError, ValueError):
-                zeit = None
-            gesehen.add((tid, vout))
-            wallet = str(utxo.get("wallet") or utxo.get("_wallet_fallback") or "").strip() or None
-            treffer.append(KettenEmpfang(
-                txid=tid,
-                vout=vout,
-                sats=sats,
-                zeit_ts=zeit,
-                adresse=str(utxo.get("address") or "") or None,
-                wallet=wallet,
-            ))
+            if isinstance(utxo, dict):
+                _nimm_empfang(treffer, gesehen, utxo)
+    for pfad in sorted(cache.glob("*_verlauf.json")):
+        try:
+            daten = json.loads(pfad.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(daten, list):
+            eintraege = daten
+        elif isinstance(daten, dict) and isinstance(daten.get("eintraege"), list):
+            eintraege = daten["eintraege"]
+        else:
+            continue
+        for zeile in eintraege:
+            if isinstance(zeile, dict):
+                _nimm_empfang(treffer, gesehen, zeile)
     return treffer
 
 
@@ -491,7 +735,31 @@ def erklaerung_fuer_outpoint(txid: str, vout: int, cache_dir=None) -> dict | Non
     return index.get(f"{tid}:{n}")
 
 
-def aktualisiere_zuordnungen(slug: str, exchange_dir, utxo_cache_dir, schwellen: Schwellen | None = None) -> dict:
+def ist_sicher(z: Zuordnung, buchung: Buchung | None) -> bool:
+    """Betrag satoshi-genau, Börsenzeit im Nachbarblock-Fenster, Absender nicht fremd."""
+    if z.status != "vorschlag" or z.methode not in {"betrag_zeit", "adresse"}:
+        return False
+    if z.blockfenster is not True or z.eingang == "fremd":
+        return False
+    if buchung is None:
+        return False
+    return int(z.sats_onchain) == erwarteter_output_sats(buchung)
+
+
+def automatch_grund(z: Zuordnung) -> str:
+    if z.eingang == "kette":
+        return "betrag_block_eingang"
+    return "betrag_block"
+
+
+def aktualisiere_zuordnungen(
+    slug: str,
+    exchange_dir,
+    utxo_cache_dir,
+    schwellen: Schwellen | None = None,
+    blockzeit_fn=None,
+    tx_fn=None,
+) -> dict:
     """Rechnet Vorschläge neu und speichert sie, bestätigt/abgelehnt bleibt."""
     from pathlib import Path
     from core.boerse import speicher
@@ -499,7 +767,11 @@ def aktualisiere_zuordnungen(slug: str, exchange_dir, utxo_cache_dir, schwellen:
     wurzel = Path(exchange_dir)
     buchungen = speicher.lies_buchungen(slug, wurzel)
     bestehend = speicher.lies_zuordnungen(slug, wurzel)
-    lauf = schlage_vor(buchungen, sammeln_empfaenge(utxo_cache_dir), bestehend, schwellen=schwellen)
+    empfange = sammeln_empfaenge(utxo_cache_dir)
+    lauf = schlage_vor(
+        buchungen, empfange, bestehend, schwellen=schwellen,
+        blockzeit_fn=blockzeit_fn, tx_fn=tx_fn,
+    )
     gem = mergen(bestehend, lauf)
     speicher.schreibe_zuordnungen(slug, wurzel, gem)
     _erklaerung_cache.clear()
@@ -507,6 +779,9 @@ def aktualisiere_zuordnungen(slug: str, exchange_dir, utxo_cache_dir, schwellen:
     schreibe(
         "zuordnung_gespeichert",
         slug=slug,
+        n_buchungen=len(buchungen),
+        n_empfaenge=len(empfange),
+        n_ohne_zeit=sum(1 for e in empfange if not e.zeit_ts),
         n_zuordnungen=len(gem),
         n_luecken=len(lauf.luecken),
         n_quarantaene=len(lauf.quarantaene),
@@ -604,6 +879,9 @@ def gui_felder(
         "wallet": wallet or (empfang.wallet if empfang is not None else None),
         "zeitabstand_s": zeit_abstand_s(aus_ts, emp_ts),
         "betrag_delta_sats": (int(z.sats_onchain) - int(soll)) if soll is not None else None,
+        "blockfenster": z.blockfenster,
+        "eingang": z.eingang,
+        "sicher": ist_sicher(z, buchung),
     })
     return d
 

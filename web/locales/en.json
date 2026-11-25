@@ -704,7 +704,7 @@
   "sources.exchangeImportTitle": "CSV with header or plain list (one bc1…/1…/3… address or txid per line). Bitcoin only — rates and other coins discarded. Then origin shows the exchange name.",
   "sources.exchangeImported": "{name}: {addresses} addresses, {txids} txids (BTC rows {btc}/{total}).",
   "sources.exchangeLine": "{name}: {addresses} addr · {txids} tx",
-  "sources.exchangeMeta": "Exchange history or address list enriches origin with plain names (e.g. “Exchange · Kraken”). CSV with columns or plain list (bc1…, legacy 1…, P2SH 3…). One cache file per exchange; no trade prices.",
+  "sources.exchangeMeta": "Exchange history or address list enriches origin with plain names (e.g. “Exchange · Kraken”). CSV with columns or plain list (bc1…, legacy 1…, P2SH 3…). One cache file per exchange; no trade prices. Exchange transaction histories can only be attached to a complete origin history.",
   "sources.exchangeNone": "No report imported yet.",
   "sources.exchangePromptName": "Exchange name (e.g. Kraken, Binance, Bitstamp):",
   "sources.exchangeRemove": "Remove",
@@ -1735,6 +1735,12 @@
   "sources.exchangeAssignTitle": "Withdrawal and receipt",
   "sources.exchangeAssignNone": "No assignment yet.",
   "sources.exchangeAssignRefresh": "Refresh suggestions",
+  "sources.exchangeAutomatch": "Automatch",
+  "sources.exchangeAutomatchCount": "Automatch ({anzahl})",
+  "sources.exchangeAutomatchTitle": "Confirms suggestions whose amount matches to the satoshi and whose exchange time falls between the previous and the next block. A contradicting sender chain stays out.",
+  "sources.exchangeAutomatchDone": "{anzahl} suggestions confirmed.",
+  "sources.exchangeOneBlock": "one block",
+  "sources.exchangeSameSender": "same sender",
   "sources.exchangeConfirm": "Confirm",
   "sources.exchangeReject": "Decline",
   "sources.exchangeAssignLine": "{ref} · {methode} · {status}",
@@ -1774,6 +1780,7 @@
   "sources.exchangeStatus.vorschlag": "suggestion",
   "sources.exchangeStatus.bestaetigt": "confirmed",
   "sources.exchangeStatus.auto": "automatically confirmed",
+  "sources.exchangeStatus.automatch": "confirmed by automatch",
   "sources.exchangeStatus.txid": "confirmed (TxID)",
   "sources.exchangeStatus.abgelehnt": "rejected",
   "sources.exchangeNoTime": "no timestamp",
@@ -1786,5 +1793,7 @@
   "sources.exchangeDelta": "Δ {sats} sats{fee}",
   "sources.exchangeFee": " (fee {sats} sats)",
   "sources.exchangeAutoGrund.eindeutig_adresse": "unique address match",
-  "sources.exchangeAutoGrund.eindeutig_betrag_zeit": "unique by amount and time"
+  "sources.exchangeAutoGrund.eindeutig_betrag_zeit": "unique by amount and time",
+  "sources.exchangeAutoGrund.betrag_block": "amount and neighboring block",
+  "sources.exchangeAutoGrund.betrag_block_eingang": "amount, neighboring block, and same sender"
 }

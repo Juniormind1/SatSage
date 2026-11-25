@@ -125,6 +125,9 @@ def nach_zuordnung(
     quarantaene_gruende: list[str],
     start: float,
     slug: str | None = None,
+    n_blockfenster: int = 0,
+    n_eingang_kette: int = 0,
+    n_eingang_fremd: int = 0,
 ) -> None:
     schreibe(
         "zuordnung",
@@ -140,6 +143,9 @@ def nach_zuordnung(
         kandidaten_max=max(kandidaten) if kandidaten else 0,
         kandidaten_summe=sum(kandidaten) if kandidaten else 0,
         quarantaene_gruende=quarantaene_gruende,
+        n_blockfenster=n_blockfenster,
+        n_eingang_kette=n_eingang_kette,
+        n_eingang_fremd=n_eingang_fremd,
         dauer_ms=dauer_ms(start),
     )
 

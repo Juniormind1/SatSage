@@ -58,7 +58,7 @@ ignoriert, nie geraten.
 | `trade` | Tausch ohne Margin | Mit Fiat-Gegenzeile gleicher `refid`: **Kauf** oder **Verkauf**. Ohne Fiat-Gegenzeile (BTC gegen Krypto): **Quarantäne** |
 | `spend` / `receive` | Kauf über *Buy Crypto* oder die App; `spend` belastet, `receive` schreibt gut | Wie ein Trade, Paarung über `refid`. Bei Kartenzahlung kommt zusätzlich `deposit` in Fiat für den vollen Kartenbetrag (**offiziell**) |
 | `deposit` | Einzahlung, inkl. Kartenkauf und Zukunfts-Wallet | BTC: **Einzahlung**. EUR/USD: Fiat-Eingang, kein BTC-Los |
-| `withdrawal` | Auszahlung aus dem Kraken-Konto | BTC: **Auszahlung**. Im Ledger steht **keine** Blockchain-TxID (**sekundär**, bestätigt durch die offizielle Feldliste: es gibt keine Tx-Hash-Spalte). Zuordnung zur Chain nur über Betrag und Zeit, als Vorschlag |
+| `withdrawal` | Auszahlung aus dem Kraken-Konto | BTC: **Auszahlung**. Im Ledger steht **keine** Blockchain-TxID (**sekundär**, bestätigt durch die offizielle Feldliste: es gibt keine Tx-Hash-Spalte). Zuordnung zur Chain nur über Betrag und Zeit, als Vorschlag. Der Empfang darf schon ausgegeben sein, solange er im Verlauf eines eigenen Wallets steht |
 | `transfer` / `earn` | intern, inkl. Earn/Staking und Futures | Spot↔Earn/Staking-Subtypen mit gleicher `refid`: **intern**, Bestand und Lose bleiben. `spottofutures` / `spotfromfutures`: **Quarantäne** |
 | `staking` | vor allem Staking-Erträge | **Quarantäne** (kein Kauf gegen Fiat) |
 | `margin trade`, `rollover`, `settled` | Margin | **Quarantäne** |

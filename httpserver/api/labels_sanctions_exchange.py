@@ -278,6 +278,21 @@ def api_exchange_zuordnungen(state: AppState, query: dict) -> dict:
     return {"exchanges": listen}
 
 
+def _zuordnung_fns(state: AppState):
+    """Blockzeiten und Inputs: lokaler Header-Cache, sonst der eigene Electrs."""
+    from core.boerse.eingang import blockzeit_abruf, eingang_abruf
+    from core.xpub_cache import resolve_immutable_cache_dir
+
+    wurzel = resolve_immutable_cache_dir(utxo_cache_dir=state.cache_dir)
+    client = None
+    try:
+        from httpserver.empfang import _eigener_fulcrum_client
+        client = _eigener_fulcrum_client(state)
+    except Exception:
+        client = None
+    return blockzeit_abruf(wurzel, client), eingang_abruf(wurzel, client)
+
+
 def api_exchange_zuordnungen_vorschlagen(state: AppState, payload: dict) -> dict:
     """Vorschläge neu rechnen. Bestätigt und abgelehnt bleiben erhalten."""
     from server import ApiError
@@ -291,12 +306,14 @@ def api_exchange_zuordnungen_vorschlagen(state: AppState, payload: dict) -> dict
     wurzel = state.exchange_reports_dir
     slug = str(payload.get("slug") or "").strip()
     slugs = [boerse.slug_aus_name(slug)] if slug else speicher.v2_slugs(wurzel)
+    blockzeit_fn, tx_fn = _zuordnung_fns(state)
     ergebnisse = []
     for s in slugs:
         if not speicher.ist_v2(s, wurzel):
             raise ApiError(404, "Keine importierten Buchungen für diese Börse.")
         erg = zuordnung.aktualisiere_zuordnungen(
             s, wurzel, state.cache_dir, schwellen=_schwellen_aus_state(state),
+            blockzeit_fn=blockzeit_fn, tx_fn=tx_fn,
         )
         # Anzeige-Felder nur in der API-Antwort, nicht in der gespeicherten Datei.
         if isinstance(erg, dict) and "zuordnungen" in erg:
@@ -343,6 +360,58 @@ def api_exchange_zuordnung_setzen(state: AppState, payload: dict) -> dict:
     speicher.schreibe_zuordnungen(slug, wurzel, neu)
     zuordnung._erklaerung_cache.clear()
     return {"slug": slug, "zuordnungen": _zuordnungen_fuer_gui(state, slug, neu)}
+
+
+def api_exchange_zuordnungen_automatch(state: AppState, payload: dict) -> dict:
+    """Bestätigt Vorschläge, die satoshi-genau im Nachbarblock-Fenster liegen."""
+    from server import ApiError
+    from core.boerse import speicher, zuordnung
+    from core import exchange_reports as boerse
+    import time
+
+    if payload is None:
+        payload = {}
+    if not isinstance(payload, dict):
+        raise ApiError(400, "JSON-Objekt erwartet.")
+    wurzel = state.exchange_reports_dir
+    slug = str(payload.get("slug") or "").strip()
+    slugs = [boerse.slug_aus_name(slug)] if slug else speicher.v2_slugs(wurzel)
+    blockzeit_fn, tx_fn = _zuordnung_fns(state)
+    ergebnisse = []
+    for s in slugs:
+        if not speicher.ist_v2(s, wurzel):
+            raise ApiError(404, "Keine importierten Buchungen für diese Börse.")
+        zuordnung.aktualisiere_zuordnungen(
+            s, wurzel, state.cache_dir, schwellen=_schwellen_aus_state(state),
+            blockzeit_fn=blockzeit_fn, tx_fn=tx_fn,
+        )
+        buchungen = {b.ref: b for b in speicher.lies_buchungen(s, wurzel)}
+        aktuell = speicher.lies_zuordnungen(s, wurzel)
+        neu = list(aktuell)
+        n = 0
+        jetzt = int(time.time())
+        for z in list(neu):
+            buchung = buchungen.get(z.auszahlung_ref)
+            if not zuordnung.ist_sicher(z, buchung):
+                continue
+            neu = zuordnung.setze_status(
+                neu,
+                konto=z.konto,
+                auszahlung_ref=z.auszahlung_ref,
+                status="bestaetigt",
+                bestaetigt_ts=jetzt,
+                durch="automatch",
+                auto_grund=zuordnung.automatch_grund(z),
+            )
+            n += 1
+        speicher.schreibe_zuordnungen(s, wurzel, neu)
+        zuordnung._erklaerung_cache.clear()
+        ergebnisse.append({
+            "slug": s,
+            "bestaetigt": n,
+            "zuordnungen": _zuordnungen_fuer_gui(state, s, neu),
+        })
+    return {"exchanges": ergebnisse}
 
 
 def api_sanctions_import(state: AppState, payload: dict) -> dict:

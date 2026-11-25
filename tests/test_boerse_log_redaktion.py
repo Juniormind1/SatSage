@@ -9,8 +9,10 @@ from contextlib import redirect_stdout
 from pathlib import Path
 
 from core.log_redaktion import (
+    DATEI_NAME,
     LOGGER_NAME,
     ausnahme_text,
+    datei_log_aus,
     get_logger,
     groessenordnung,
     kuerze_stack_pfad,
@@ -388,6 +390,24 @@ class ParserImportLogTest(unittest.TestCase):
             text = str(antwort)
         except ApiError as exc:
             text = str(exc.message)
+        self.assertEqual(_enthalt_marke(text), [], text)
+
+    def test_boerse_log_schreibt_redigierte_zeile(self):
+        from core.paths import setze_log_dir
+
+        ziel = self.dir / "logs"
+        setze_log_dir(ziel)
+        self.addCleanup(lambda: setze_log_dir(None))
+        log = logging.getLogger(LOGGER_NAME)
+        setattr(log, "_satsage_boerse_datei", False)
+        setattr(log, "_satsage_boerse_datei_aus", False)
+        self.addCleanup(datei_log_aus)
+        schreibe("zuordnung", slug="kraken", n_auszahlungen=3, n_empfaenge=0, n_luecken=3)
+        datei = ziel / DATEI_NAME
+        text = datei.read_text(encoding="utf-8")
+        self.assertIn("zuordnung", text)
+        self.assertIn("n_auszahlungen=3", text)
+        self.assertIn("n_empfaenge=0", text)
         self.assertEqual(_enthalt_marke(text), [], text)
 
     def test_unerwartete_ausnahme_landet_redigiert_im_log(self):

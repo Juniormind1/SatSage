@@ -9,7 +9,8 @@ Fassung, unter ``store.address``.
 
 Erlaubte Pfade: ``configuration``, ``address/<hash>`` (+ ``/confirmed``,
 ``/unconfirmed``), ``output/<txid>/<index>``, ``tx/<txid>`` als
-``format=data``, ``tx/<txid>/header``. Kein Core-RPC, keine Weiterleitung.
+``format=data``, ``tx/<txid>/header``, ``block/height/<höhe>/header``.
+Kein Core-RPC, keine Weiterleitung.
 
 Die Diagnose nach ``logs/libbitcoin-native.log`` ist aus. Sie läuft nur
 mit ``LIBBITCOIN_NATIVE_DEBUG=1``. Skript-Hashes werden gekürzt,
@@ -43,7 +44,8 @@ _PFAD = re.compile(
     r"^(configuration"
     r"|address/[0-9a-fA-F]{64}(?:/(?:confirmed|unconfirmed))?"
     r"|output/[0-9a-fA-F]{64}/[0-9]{1,8}"
-    r"|tx/[0-9a-fA-F]{64}(?:/header)?)$"
+    r"|tx/[0-9a-fA-F]{64}(?:/header)?"
+    r"|block/height/[0-9]{1,8}/header)$"
 )
 
 _OP: dict[str, int] = {
@@ -874,6 +876,33 @@ class NativeSitzung:
             raise NativeFehler("Output")
         return int(daten["value"])
 
+    def blockzeit(self, hoehe: int) -> int | None:
+        """Unix-Zeit des Blocks dieser Höhe. Braucht keinen Adressindex."""
+        if self.unterdrueckt or self.grund in {"software", "fremd", "probe", "electrum-port"}:
+            return None
+        try:
+            h = int(hoehe)
+        except (TypeError, ValueError):
+            return None
+        if h <= 0:
+            return None
+        try:
+            daten = self._holen(f"block/height/{h}/header", datenformat="json")
+        except NativeFehler as exc:
+            self._diagnose(f"blockzeit hoehe={h} aus fehler={exc}")
+            return None
+        if daten is _LEER:
+            return None
+        try:
+            _hoehe, zeit = _header_felder(daten)
+        except NativeFehler as exc:
+            self._diagnose(f"blockzeit hoehe={h} aus parser={exc}")
+            return None
+        if zeit is None or int(zeit) <= 0:
+            return None
+        self._diagnose(f"blockzeit hoehe={h} ok")
+        return int(zeit)
+
     def _kopf(self, txid: str) -> tuple[int | None, int | None] | None:
         daten = self._holen(f"tx/{txid}/header", datenformat="json")
         if daten is _LEER:
@@ -1220,6 +1249,20 @@ def merke_hash_aus_listunspent(
         if not isinstance(sitzung, NativeSitzung):
             sitzung = sitzung_fuer(client, werte)
         sitzung.merke_hash(address, entries)
+
+
+def versuche_blockzeit(client, hoehe: int, werte: dict[str, str] | None = None) -> int | None:
+    """Blockzeit über natives REST, wenn dieser Client der eigene libbitcoin ist."""
+    if client is None:
+        return None
+    try:
+        h = int(hoehe)
+    except (TypeError, ValueError):
+        return None
+    if h <= 0:
+        return None
+    with _sperre(client):
+        return sitzung_fuer(client, werte).blockzeit(h)
 
 
 def versuche_tx(client, txid: str, werte: dict[str, str] | None = None) -> dict | None:

@@ -103,6 +103,8 @@ exchange_reports/
 **/trades*.csv
 **/*statement*.csv
 **/*transaction*history*.csv
+doc/kraken-top.csv
+doc/kraken-sample.csv
 /privat/
 tests/privat/daten/
 !tests/fixtures/boerse/**

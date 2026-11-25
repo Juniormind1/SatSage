@@ -46,6 +46,8 @@ class BoerseGuiTest(unittest.TestCase):
         self.assertIn('id="zuordnung-auto"', html)
         js = (WEB / "views" / "datenquellen.js").read_text(encoding="utf-8")
         self.assertIn('"/exchange-reports/zuordnungen/vorschlagen"', js)
+        self.assertIn('"/exchange-reports/zuordnungen/automatch"', js)
+        self.assertIn("function automatchBoersenZuordnungen", js)
         self.assertIn("function setzeBoersenZuordnung", js)
         self.assertIn("function zeichneBoersenZuordnungText", js)
         self.assertIn("txid_kurz", js)
@@ -68,6 +70,7 @@ class BoerseGuiTest(unittest.TestCase):
             katalog = json.loads((WEB / "locales" / f"{code}.json").read_text(encoding="utf-8"))
             for key in ("sources.exchangeExplained", "sources.exchangeExplainedHint",
                         "sources.exchangeConfirm", "sources.exchangeAssignRefresh",
+                        "sources.exchangeAutomatch", "sources.exchangeAutomatchDone",
                         "sources.exchangeStatus.auto", "sources.exchangeMethod.adresse",
                         "settings.assign.auto"):
                 self.assertTrue(katalog.get(key), f"{code}: {key}")
