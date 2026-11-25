@@ -697,6 +697,105 @@ def sammeln_empfaenge(utxo_cache_dir: "Path | None" = None) -> list[KettenEmpfan
     return treffer
 
 
+def _outpoint_aus_cachezeile(zeile: dict) -> tuple[str, int] | None:
+    """txid und vout, ohne Blockzeit und ohne Betrag."""
+    tid = str(zeile.get("txid") or "").strip().lower()
+    if len(tid) != 64 or any(c not in "0123456789abcdef" for c in tid):
+        return None
+    if "vout" not in zeile:
+        return None
+    try:
+        vout = int(zeile.get("vout"))
+    except (TypeError, ValueError):
+        return None
+    if vout < 0:
+        return None
+    return tid, vout
+
+
+def _outpoints_aus_cache_datei(pfad) -> set[tuple[str, int]]:
+    import json
+    from pathlib import Path
+
+    datei = Path(pfad)
+    if not datei.is_file():
+        return set()
+    try:
+        roh = json.loads(datei.read_text(encoding="utf-8"))
+    except (OSError, ValueError, UnicodeError):
+        return set()
+    if isinstance(roh, dict):
+        eintraege = roh.get("utxos") or roh.get("eintraege") or []
+    elif isinstance(roh, list):
+        eintraege = roh
+    else:
+        return set()
+    treffer: set[tuple[str, int]] = set()
+    for zeile in eintraege:
+        if not isinstance(zeile, dict):
+            continue
+        paar = _outpoint_aus_cachezeile(zeile)
+        if paar is not None:
+            treffer.add(paar)
+    return treffer
+
+
+def outpoints_eines_wallets(cache_dir, kennung: str) -> set[tuple[str, int]]:
+    """Empfangs-Outpoints aus UTXO- und Verlaufsdatei dieser Kennung.
+
+    Kein Netz, kein Scan. Die Kennung ist der 16-stellige Cache-Schlüssel.
+    """
+    from pathlib import Path
+
+    kid = (kennung or "").strip().lower()
+    if len(kid) != 16 or any(c not in "0123456789abcdef" for c in kid):
+        raise ValueError("Wallet-Kennung ungültig.")
+    wurzel = Path(cache_dir)
+    treffer: set[tuple[str, int]] = set()
+    for name in (f"{kid}.json", f"{kid}_verlauf.json"):
+        treffer |= _outpoints_aus_cache_datei(wurzel / name)
+    return treffer
+
+
+def loesche_zuordnungen(exchange_dir, outpoints: set[tuple[str, int]] | None = None) -> dict:
+    """Entfernt Zuordnungszeilen. ``None`` löscht alle, eine Menge nur diese Outpoints.
+
+    Buchungen, Quarantäne, Quellen und Labels bleiben. Eine leere Menge
+    löscht nichts: ohne Empfänge im Cache ist das Wallet nicht zuordenbar.
+    """
+    from pathlib import Path
+
+    from core.boerse import speicher
+    from core.log_redaktion import schreibe
+
+    wurzel = Path(exchange_dir)
+    ziel = None
+    if outpoints is not None:
+        ziel = {(str(txid).lower(), int(vout)) for txid, vout in outpoints}
+    n = 0
+    boersen = 0
+    for slug in speicher.v2_slugs(wurzel):
+        alt = list(speicher.lies_zuordnungen(slug, wurzel))
+        if ziel is None:
+            neu: list[Zuordnung] = []
+        else:
+            neu = [z for z in alt if (z.txid.lower(), int(z.vout)) not in ziel]
+        weg = len(alt) - len(neu)
+        if not weg:
+            continue
+        speicher.schreibe_zuordnungen(slug, wurzel, neu)
+        n += weg
+        boersen += 1
+    _erklaerung_cache.clear()
+    schreibe(
+        "zuordnung_geloescht",
+        n=n,
+        n_boersen=boersen,
+        umfang="alle" if ziel is None else "wallet",
+    )
+    return {"geloescht": n, "boersen": boersen}
+
+
 _erklaerung_cache: dict[str, tuple[str, dict]] = {}
 
 

@@ -414,6 +414,26 @@ def api_exchange_zuordnungen_automatch(state: AppState, payload: dict) -> dict:
     return {"exchanges": ergebnisse}
 
 
+def api_exchange_zuordnungen_loeschen(state: AppState, query: dict) -> dict:
+    """Zuordnungen löschen. Ohne ``wallet`` alle, sonst nur Empfänge dieses Caches.
+
+    Der Börsen-CSV und der Analyse-Cache bleiben. Kein Scan.
+    """
+    from server import ApiError
+    from core.boerse import zuordnung
+
+    kennung = str((query or {}).get("wallet") or "").strip()
+    if not kennung:
+        return zuordnung.loesche_zuordnungen(state.exchange_reports_dir, None)
+    try:
+        outpoints = zuordnung.outpoints_eines_wallets(state.cache_dir, kennung)
+    except ValueError as exc:
+        raise ApiError(400, "Wallet-Kennung ungültig.") from exc
+    erg = zuordnung.loesche_zuordnungen(state.exchange_reports_dir, outpoints)
+    erg["empfaenge"] = len(outpoints)
+    return erg
+
+
 def api_sanctions_import(state: AppState, payload: dict) -> dict:
     """Manueller Sanktionslisten-Import (JSON/TXT/XML/ZIP)."""
     from server import (

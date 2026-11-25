@@ -1113,7 +1113,9 @@
             Pro Wallet oder alles auf einmal. Wallet-Alter (First-seen),
             Block-Header, Sanktionslisten und Adress-Labels bleiben — der
             nächste BIP-158-Scan startet am bekannten Wallet-Beginn, nicht
-            wieder bei SegWit. Nicht rückgängig.
+            wieder bei SegWit. Exchange-Zuordnungen lassen sich daneben
+            getrennt löschen; der Börsen-CSV und der Analyse-Cache bleiben
+            dabei stehen. Nicht rückgängig.
           </p>
           <div id="cache-wallets" class="gefahr-wallets"></div>
           <div class="karte-fuss">
@@ -1130,6 +1132,21 @@
             <button type="button" id="cache-leeren-abbruch" class="knopf" hidden
                     data-i18n="common.cancel" data-i18n-title="wallets.cacheClearCancelTitle"
                     title="Bricht das Löschen ab. Der Cache bleibt.">
+              Abbrechen
+            </button>
+            <button type="button" id="zuordnung-leeren" class="knopf knopf-gefahr"
+                    data-i18n="wallets.assignClearAll" data-i18n-title="wallets.assignClearAllTitle"
+                    title="Löscht jede gespeicherte Börsen-Zuordnung. Analyse-Cache, Wallet-Alter, Block-Header, Sanktionen, Labels und der Börsen-CSV bleiben. Nicht rückgängig.">
+              Alle Exchange-Zuordnungen löschen
+            </button>
+            <button type="button" id="zuordnung-leeren-ok" class="knopf knopf-gefahr" hidden
+                    data-i18n="wallets.assignClearReally" data-i18n-title="wallets.assignClearReallyTitle"
+                    title="Endgültig jede Exchange-Zuordnung löschen. Der Börsen-CSV bleibt.">
+              Wirklich alle Zuordnungen löschen
+            </button>
+            <button type="button" id="zuordnung-leeren-abbruch" class="knopf" hidden
+                    data-i18n="common.cancel" data-i18n-title="wallets.assignClearCancelTitle"
+                    title="Bricht das Löschen ab. Die Zuordnungen bleiben.">
               Abbrechen
             </button>
           </div>
@@ -2130,7 +2147,7 @@
 <script src="/api.js?v=0.9.9-startoslogin"></script>
 <script src="/state.js?v=0.9.9-hostkeep"></script>
 <script src="/format.js?v=0.9.9-auge"></script>
-<script src="/app.js?v=0.9.9-qrnav"></script>
+<script src="/app.js?v=0.9.9-zuordnung-loeschen"></script>
 <script src="/mempool_links.js?v=0.9.9"></script>
 <script src="/views/pager.js?v=0.9.9"></script>
 <script src="/views/einstellungen.js?v=0.9.9-fifospend"></script>
@@ -2144,7 +2161,7 @@
 <script src="/views/herkunftsnetz.js?v=0.9.9-lottip"></script>
 <script src="/views/tools.js?v=0.9.9-schatz-index"></script>
 <script src="/chrome_nav.js?v=0.9.9-auge"></script>
-<script src="/chrome.js?v=0.9.9-auge"></script>
+<script src="/chrome.js?v=0.9.9-zuordnung-loeschen"></script>
 <script src="/boot.js?v=0.9.9"></script>
 </body>
 </html>

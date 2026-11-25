@@ -213,7 +213,26 @@ function setzeCacheLeerenBestaetigung(an) {
   $("#cache-leeren").hidden = an;
   $("#cache-leeren-ok").hidden = !an;
   $("#cache-leeren-abbruch").hidden = !an;
-  if (an) setzeWalletCacheBestaetigung(null);
+  if (an) {
+    setzeWalletCacheBestaetigung(null);
+    setzeWalletZuordnungBestaetigung(null);
+    setzeZuordnungLeerenBestaetigung(false);
+  }
+}
+
+function setzeZuordnungLeerenBestaetigung(an) {
+  const los = $("#zuordnung-leeren");
+  const ok = $("#zuordnung-leeren-ok");
+  const abbruch = $("#zuordnung-leeren-abbruch");
+  if (!los || !ok || !abbruch) return;
+  los.hidden = an;
+  ok.hidden = !an;
+  abbruch.hidden = !an;
+  if (an) {
+    setzeCacheLeerenBestaetigung(false);
+    setzeWalletCacheBestaetigung(null);
+    setzeWalletZuordnungBestaetigung(null);
+  }
 }
 
 /**
@@ -251,6 +270,28 @@ function setzeWalletCacheBestaetigung(walletId) {
     if (loeschen) loeschen.hidden = hier;
     if (ok) ok.hidden = !hier;
     if (abbruch) abbruch.hidden = !hier;
+  }
+  if (walletId) {
+    setzeWalletZuordnungBestaetigung(null);
+    setzeCacheLeerenBestaetigung(false);
+    setzeZuordnungLeerenBestaetigung(false);
+  }
+}
+
+function setzeWalletZuordnungBestaetigung(walletId) {
+  for (const zeile of document.querySelectorAll("#cache-wallets .gefahr-zeile")) {
+    const hier = zeile.dataset.walletId === walletId;
+    const loeschen = zeile.querySelector(".wallet-zuordnung-leeren");
+    const ok = zeile.querySelector(".wallet-zuordnung-ok");
+    const abbruch = zeile.querySelector(".wallet-zuordnung-abbruch");
+    if (loeschen) loeschen.hidden = hier;
+    if (ok) ok.hidden = !hier;
+    if (abbruch) abbruch.hidden = !hier;
+  }
+  if (walletId) {
+    setzeWalletCacheBestaetigung(null);
+    setzeCacheLeerenBestaetigung(false);
+    setzeZuordnungLeerenBestaetigung(false);
   }
 }
 
@@ -361,7 +402,39 @@ function zeichneGefahrWallets(wallets) {
     abbruch.hidden = true;
     abbruch.addEventListener("click", () => setzeWalletCacheBestaetigung(null));
 
-    zeile.append(name, stand, loeschen, ok, abbruch);
+    const zuordnung = document.createElement("button");
+    zuordnung.type = "button";
+    zuordnung.className = "knopf knopf-gefahr knopf-klein wallet-zuordnung-leeren";
+    zuordnung.textContent = t("wallets.assignDelete");
+    zuordnung.title = t("wallets.assignDeleteTitle");
+    zuordnung.addEventListener("click", () => {
+      setzeCacheLeerenBestaetigung(false);
+      setzeZuordnungLeerenBestaetigung(false);
+      setzeWalletCacheBestaetigung(null);
+      setzeWalletZuordnungBestaetigung(wallet.id);
+    });
+
+    const zuordnungOk = document.createElement("button");
+    zuordnungOk.type = "button";
+    zuordnungOk.className = "knopf knopf-gefahr knopf-klein wallet-zuordnung-ok";
+    zuordnungOk.textContent = t("wallets.assignDeleteReally");
+    zuordnungOk.title = t("wallets.assignDeleteReallyTitle", {
+      name: wallet.name || wallet.id || "?",
+    });
+    zuordnungOk.hidden = true;
+    zuordnungOk.addEventListener("click", () => leereWalletZuordnungen(wallet));
+
+    const zuordnungAbbruch = document.createElement("button");
+    zuordnungAbbruch.type = "button";
+    zuordnungAbbruch.className = "knopf knopf-klein wallet-zuordnung-abbruch";
+    zuordnungAbbruch.textContent = t("common.cancel");
+    zuordnungAbbruch.hidden = true;
+    zuordnungAbbruch.addEventListener("click", () => setzeWalletZuordnungBestaetigung(null));
+
+    zeile.append(
+      name, stand, loeschen, ok, abbruch,
+      zuordnung, zuordnungOk, zuordnungAbbruch,
+    );
     ziel.append(zeile);
   }
 }
@@ -447,6 +520,84 @@ async function leereGesamtenCache() {
     kasten.hidden = false;
   } finally {
     $("#cache-leeren-ok").disabled = false;
+  }
+}
+
+function textZuordnungGeloescht(ergebnis, name) {
+  const n = Number(ergebnis?.geloescht || 0);
+  if (name) {
+    if ("empfaenge" in (ergebnis || {}) && Number(ergebnis.empfaenge) === 0) {
+      return t("wallets.assignNoReceives", { name });
+    }
+    return n
+      ? t("wallets.assignDeleted", { name, n })
+      : t("wallets.assignNone", { name });
+  }
+  return n
+    ? t("wallets.assignDeletedAll", { n })
+    : t("wallets.assignNoneAll");
+}
+
+async function nachZuordnungGeloescht(walletId) {
+  Zustand.steuer = null;
+  if (typeof ladeBoersenZuordnungen === "function") {
+    try { await ladeBoersenZuordnungen(); } catch (_) { /* Liste beim nächsten Öffnen */ }
+  }
+  if (Zustand.ansicht === "steuerjahr" && typeof ladeSteuerjahr === "function") {
+    await ladeSteuerjahr();
+  }
+  if (Zustand.ansicht === "wallet" && Zustand.walletId
+      && (!walletId || Zustand.walletId === walletId)
+      && typeof zeigeWallet === "function") {
+    await zeigeWallet(Zustand.walletId);
+  }
+}
+
+async function leereWalletZuordnungen(wallet) {
+  const kasten = $("#cache-leeren-meldung");
+  kasten.hidden = true;
+  setzeWalletZuordnungBestaetigung(null);
+  const name = wallet.name || wallet.id || t("wallets.thisWallet");
+  logZeile(t("wallets.assignDeleting", { name }), undefined, name);
+  try {
+    const ergebnis = await api(
+      `/exchange-reports/zuordnungen?wallet=${encodeURIComponent(wallet.id)}`,
+      { methode: "DELETE" },
+    );
+    const text = textZuordnungGeloescht(ergebnis, name);
+    kasten.className = "hinweis hinweis-gut";
+    setzeText(kasten, text);
+    kasten.hidden = false;
+    logZeile(text, undefined, name);
+    await nachZuordnungGeloescht(wallet.id);
+  } catch (fehler) {
+    kasten.className = "hinweis hinweis-krit";
+    setzeText(kasten, t("ui.hard.4b44b452e9", { msg: fehler.message }));
+    kasten.hidden = false;
+  }
+}
+
+async function leereAlleZuordnungen() {
+  const kasten = $("#cache-leeren-meldung");
+  kasten.hidden = true;
+  const ok = $("#zuordnung-leeren-ok");
+  if (ok) ok.disabled = true;
+  logZeile(t("wallets.assignDeletingAll"));
+  try {
+    const ergebnis = await api("/exchange-reports/zuordnungen", { methode: "DELETE" });
+    setzeZuordnungLeerenBestaetigung(false);
+    const text = textZuordnungGeloescht(ergebnis, "");
+    kasten.className = "hinweis hinweis-gut";
+    setzeText(kasten, text);
+    kasten.hidden = false;
+    logZeile(text);
+    await nachZuordnungGeloescht(null);
+  } catch (fehler) {
+    kasten.className = "hinweis hinweis-krit";
+    setzeText(kasten, t("ui.hard.4b44b452e9", { msg: fehler.message }));
+    kasten.hidden = false;
+  } finally {
+    if (ok) ok.disabled = false;
   }
 }
 

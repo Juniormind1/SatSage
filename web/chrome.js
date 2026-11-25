@@ -681,6 +681,16 @@ async function start() {
   $("#cache-leeren").addEventListener("click", () => setzeCacheLeerenBestaetigung(true));
   $("#cache-leeren-abbruch").addEventListener("click", () => setzeCacheLeerenBestaetigung(false));
   $("#cache-leeren-ok").addEventListener("click", leereGesamtenCache);
+  const zuordnungLeeren = $("#zuordnung-leeren");
+  if (zuordnungLeeren) {
+    zuordnungLeeren.addEventListener("click", () => setzeZuordnungLeerenBestaetigung(true));
+  }
+  const zuordnungAbbruch = $("#zuordnung-leeren-abbruch");
+  if (zuordnungAbbruch) {
+    zuordnungAbbruch.addEventListener("click", () => setzeZuordnungLeerenBestaetigung(false));
+  }
+  const zuordnungOk = $("#zuordnung-leeren-ok");
+  if (zuordnungOk) zuordnungOk.addEventListener("click", leereAlleZuordnungen);
   $("#mempool-speichern").addEventListener("click", speichereMempool);
   const managedMempoolSave = document.getElementById("mempool-speichern-managed");
   if (managedMempoolSave) managedMempoolSave.addEventListener("click", speichereMempool);

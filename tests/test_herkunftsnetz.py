@@ -328,5 +328,24 @@ class TestHerkunftsnetzApi(ApiTestBasis):
         self.assertEqual(status, 400)
 
 
+class TestBoerseAmFremdenEingang(unittest.TestCase):
+    def _netz(self, info):
+        from unittest.mock import patch
+        with patch("core.boerse.zuordnung.erklaerung_fuer_outpoint", return_value=info):
+            return netz(baum(1000, [extern("e1", 1000, "01.01.2024 12:00:00")]))
+
+    def test_vorschlag_und_bestaetigt_markieren_den_fremden_eingang(self):
+        for status in ("vorschlag", "bestaetigt"):
+            fremd = next(v for v in self._netz({
+                "status": status, "konto": "Kraken", "methode": "betrag_zeit",
+            })["vorfahren"] if v["typ"] == "fremd")
+            self.assertTrue(fremd.get("boerse"), status)
+
+    def test_ohne_oder_abgelehnt_bleibt_fremd(self):
+        for info in (None, {"status": "abgelehnt", "konto": "Kraken", "methode": "betrag_zeit"}):
+            fremd = next(v for v in self._netz(info)["vorfahren"] if v["typ"] == "fremd")
+            self.assertNotIn("boerse", fremd)
+
+
 if __name__ == "__main__":
     unittest.main()

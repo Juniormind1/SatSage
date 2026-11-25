@@ -493,6 +493,44 @@ function zeichneBoersenZuordnungText(e, z) {
   return wrap;
 }
 
+let zuordnungLaeuft = false;
+let zuordnungSicher = 0;
+
+function setzeZuordnungWarten(an) {
+  document.body.classList.toggle("zuordnung-laeuft", Boolean(an));
+  const auffrischen = document.getElementById("boerse-zuordnung-refresh");
+  const automatch = document.getElementById("boerse-zuordnung-automatch");
+  if (auffrischen) auffrischen.disabled = Boolean(an);
+  if (automatch) automatch.disabled = Boolean(an) || zuordnungSicher === 0;
+}
+
+async function mitZuordnungLauf(startText, taktText, arbeit, endeText) {
+  if (zuordnungLaeuft) return;
+  zuordnungLaeuft = true;
+  setzeZuordnungWarten(true);
+  logZeile(startText);
+  const beginn = Date.now();
+  const takt = window.setInterval(() => {
+    const sek = Math.max(10, Math.round((Date.now() - beginn) / 1000));
+    logZeile(taktText(sek));
+  }, 10_000);
+  try {
+    const erg = await arbeit();
+    window.clearInterval(takt);
+    const text = typeof endeText === "function" ? endeText(erg) : endeText;
+    if (text) logZeile(text);
+  } catch (fehler) {
+    window.clearInterval(takt);
+    const msg = fehler?.message || String(fehler);
+    logZeile(`Zuordnung fehlgeschlagen: ${msg}`, true);
+    meldung(msg, "krit");
+  } finally {
+    window.clearInterval(takt);
+    zuordnungLaeuft = false;
+    setzeZuordnungWarten(false);
+  }
+}
+
 function zeichneBoersenZuordnungen(stand) {
   const kasten = $("#boerse-zuordnung");
   if (!kasten) return;
@@ -507,16 +545,18 @@ function zeichneBoersenZuordnungen(stand) {
   auffrischen.className = "knopf knopf-klein";
   auffrischen.id = "boerse-zuordnung-refresh";
   auffrischen.textContent = t("sources.exchangeAssignRefresh");
+  auffrischen.disabled = zuordnungLaeuft;
   auffrischen.addEventListener("click", aktualisiereBoersenZuordnungen);
   const sicher = listen.reduce(
     (n, e) => n + (e.zuordnungen || []).filter((z) => z.sicher).length,
     0,
   );
+  zuordnungSicher = sicher;
   const automatch = document.createElement("button");
   automatch.type = "button";
   automatch.className = "knopf knopf-klein";
   automatch.id = "boerse-zuordnung-automatch";
-  automatch.disabled = sicher === 0;
+  automatch.disabled = zuordnungLaeuft || sicher === 0;
   automatch.title = t("sources.exchangeAutomatchTitle");
   automatch.textContent = sicher
     ? t("sources.exchangeAutomatchCount", { anzahl: formatZahl(sicher) })
@@ -563,7 +603,7 @@ function zeichneBoersenZuordnungen(stand) {
 }
 
 async function aktualisiereBoersenZuordnungen() {
-  try {
+  await mitZuordnungLauf("Zuordnung startet…", (sek) => `Zuordnung läuft noch, ${sek} s…`, async () => {
     const erg = await api("/exchange-reports/zuordnungen/vorschlagen", {
       methode: "POST",
       daten: {},
@@ -574,13 +614,11 @@ async function aktualisiereBoersenZuordnungen() {
     if (luecken) meldung(t("sources.exchangeLuecken", { anzahl: formatZahl(luecken) }), "info");
     if (hop) meldung(t("sources.exchangeKeinHop", { anzahl: formatZahl(hop) }), "info");
     await ladeBoersenZuordnungen();
-  } catch (fehler) {
-    meldung(fehler.message, "krit");
-  }
+  }, "Zuordnung fertig.");
 }
 
 async function automatchBoersenZuordnungen() {
-  try {
+  await mitZuordnungLauf("Automatch startet…", (sek) => `Automatch läuft noch, ${sek} s…`, async () => {
     const erg = await api("/exchange-reports/zuordnungen/automatch", {
       methode: "POST",
       daten: {},
@@ -589,9 +627,8 @@ async function automatchBoersenZuordnungen() {
     const n = (erg.exchanges || []).reduce((s, e) => s + Number(e.bestaetigt || 0), 0);
     meldung(t("sources.exchangeAutomatchDone", { anzahl: formatZahl(n) }), n ? "gut" : "info");
     await ladeBoersenZuordnungen();
-  } catch (fehler) {
-    meldung(fehler.message, "krit");
-  }
+    return n;
+  }, (n) => `Automatch fertig: ${formatZahl(n || 0)} bestätigt.`);
 }
 
 async function setzeBoersenZuordnung(slug, z, status) {

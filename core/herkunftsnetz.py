@@ -343,6 +343,24 @@ def lot_ring(
     }
 
 
+def _boerse_zugeordnet(key: str) -> bool:
+    """True, wenn dieser Output einem Börsentransfer zugeordnet ist.
+
+    Vorschlag und Bestätigung zählen. Abgelehnt bleibt ein fremder Eingang.
+    """
+    treffer = re.fullmatch(r"([0-9a-fA-F]{64}):(\d+)", str(key or ""))
+    if not treffer:
+        return False
+    try:
+        from core.boerse.zuordnung import erklaerung_fuer_outpoint
+        info = erklaerung_fuer_outpoint(treffer.group(1), int(treffer.group(2)))
+    except Exception:
+        return False
+    if not isinstance(info, dict):
+        return False
+    return info.get("status") in {"vorschlag", "bestaetigt"}
+
+
 def _typ(knoten: dict) -> str:
     typ = knoten.get("type")
     if typ == "internal":
@@ -745,7 +763,7 @@ def flach(
             eigen = typ in (TYP_EIGEN, TYP_HORIZONT)
             enkel = kind.get("children") or []
             ende = typ != TYP_EIGEN or not enkel
-            neu(key, {
+            eintrag = {
                 "key": key,
                 "typ": typ,
                 "value_sats": sats,
@@ -756,7 +774,11 @@ def flach(
                 "tiefe": tiefe + 1,
                 "n": 0,
                 **zeitfelder(output_zeit(kind, block_zeit)),
-            })
+            }
+            # Der fremde Eingang gehört zum Auszahlungshub, der zugeordnet ist.
+            if typ == TYP_FREMD and _boerse_zugeordnet(eltern_key):
+                eintrag["boerse"] = True
+            neu(key, eintrag)
             kante(key, eltern_key, 0.0, eigen)
             instanz[id(kind)] = (key, None)
             plan.append((kind, key, typ, False))

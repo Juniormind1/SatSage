@@ -220,6 +220,40 @@ class TestEinUndAusstieg(unittest.TestCase):
         self.assertIn("netz-vor-frist", r["fremdKlasse"])
         self.assertIn("netz-vor-frist", r["vorFrist"])
 
+    def test_boerse_ring_ist_durchgezogen_und_nennt_den_transfer(self):
+        r = _node("""
+          Herkunftsnetz.key = NETZ.fokus_key;
+          Herkunftsnetz.abfrage = herkunftsnetzAbfrage();
+          Herkunftsnetz.fensterGeoeffnet = true;
+          Herkunftsnetz.status = "bereit";
+          const fremd = NETZ.vorfahren.find((v) => v.typ === "fremd");
+          fremd.boerse = true;
+          Herkunftsnetz.daten = NETZ;
+          herkunftsnetzZeichnen();
+          const ring = spur.querySelector(".netz-fremd");
+          const tip = ring.querySelector(".achse-punkt-tip").textContent;
+          fremd.boerse = false;
+          herkunftsnetzZeichnen();
+          const ohne = spur.querySelector(".netz-fremd");
+          console.log(JSON.stringify({
+            klasse: ring.className,
+            tip,
+            ohneKlasse: ohne.className,
+            ohneTip: ohne.querySelector(".achse-punkt-tip").textContent,
+          }));
+        """)
+        self.assertIn("netz-boerse", r["klasse"])
+        self.assertIn("netz-fremd", r["klasse"])
+        self.assertIn("tax.netzExchange", r["tip"])
+        self.assertNotIn("tax.netzForeign", r["tip"])
+        self.assertNotIn("netz-boerse", r["ohneKlasse"])
+        self.assertIn("tax.netzForeign", r["ohneTip"])
+        de = json.loads((WEB / "locales" / "de.json").read_text(encoding="utf-8"))
+        self.assertEqual(de["tax.netzExchange"], "Börsentransfer - hier endet der Zweig")
+        css = (WEB / "style.css").read_text(encoding="utf-8")
+        self.assertIn(".netz-knoten.netz-boerse", css)
+        self.assertIn("border-style: solid", css[css.index(".netz-knoten.netz-boerse"):css.index(".netz-knoten.netz-boerse") + 400])
+
     def test_lot_ring_tooltip_nennt_drei_farben(self):
         r = _node("""
           globalThis.setzeLotDonut = (punkt) => { punkt.classList.add("lot-donut"); };

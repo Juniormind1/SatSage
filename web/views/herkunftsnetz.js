@@ -612,6 +612,7 @@ function herkunftsnetzWalletWechsel(kante, knotenNachKey) {
 }
 
 function herkunftsnetzTypText(v, fokusKey) {
+  if (v.boerse) return t("tax.netzExchange");
   if (v.key === fokusKey) return t("tax.netzFocus");
   if (v.typ === "buendel") return t("tax.netzBundle", { n: v.n });
   if (v.typ === "fremd") return t("tax.netzForeign");
@@ -841,6 +842,7 @@ function herkunftsnetzZeichnen() {
     if (!lage || lage.x < -12 || lage.x > 108) continue;
     const ring = document.createElement("span");
     const klassen = ["netz-knoten", `netz-${v.typ || "eigen"}`];
+    if (v.boerse) klassen.push("netz-boerse");
     if (v.key === d.fokus_key) klassen.push("netz-fokus-b");
     if (lage.vorAchse) klassen.push("netz-vor-achse");
     if (herkunftsnetzRingFarbe(v.pos_output) === "gut") klassen.push("netz-vor-frist");

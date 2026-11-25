@@ -1256,6 +1256,7 @@ from httpserver.api.labels_sanctions_exchange import (  # noqa: E402
     api_exchange_reports_vorschau,
     api_exchange_reports_loesche,
     api_exchange_zuordnungen,
+    api_exchange_zuordnungen_loeschen,
     api_exchange_zuordnungen_vorschlagen,
     api_exchange_zuordnungen_automatch,
     api_exchange_zuordnung_setzen,
@@ -1820,6 +1821,8 @@ class Handler(
             return 200, api_exchange_reports_loesche(state, query)
         if teile == ["exchange-reports", "zuordnungen"] and methode == "GET":
             return 200, api_exchange_zuordnungen(state, query)
+        if teile == ["exchange-reports", "zuordnungen"] and methode == "DELETE":
+            return 200, api_exchange_zuordnungen_loeschen(state, query)
         if teile == ["exchange-reports", "zuordnungen", "vorschlagen"] and methode == "POST":
             return 200, api_exchange_zuordnungen_vorschlagen(state, self._body())
         if teile == ["exchange-reports", "zuordnungen", "automatch"] and methode == "POST":

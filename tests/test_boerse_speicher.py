@@ -233,6 +233,114 @@ class VorschauTest(unittest.TestCase):
         self.assertEqual(vor["addresses"], 1)
 
 
+class ZuordnungLoeschenTest(unittest.TestCase):
+    """Zuordnungen weg, Börsen-CSV und der übrige Cache bleiben."""
+
+    def setUp(self):
+        import logging
+
+        from core.log_redaktion import LOGGER_NAME, datei_log_aus
+
+        datei_log_aus()
+        log = logging.getLogger(LOGGER_NAME)
+        for handler in list(log.handlers):
+            if isinstance(handler, logging.FileHandler):
+                log.removeHandler(handler)
+                handler.close()
+        self._tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self._tmp.name)
+        self.cache = self.dir / "cache"
+        self.exchange = self.dir / "exchange"
+        self.cache.mkdir()
+        self.exchange.mkdir()
+        self.addCleanup(self._tmp.cleanup)
+        self.txid_a = "a" * 64
+        self.txid_b = "b" * 64
+        self.txid_c = "c" * 64
+        self.kennung = "0123456789abcdef"
+
+    def _lege_an(self):
+        from core.boerse.modell import Zuordnung
+        from core.boerse.speicher import schreibe_zuordnungen
+
+        (self.exchange / "kraken").mkdir()
+        (self.exchange / "kraken" / "buchungen.jsonl").write_text(
+            "{}\n", encoding="utf-8",
+        )
+        (self.exchange / "andere").mkdir()
+        (self.exchange / "andere" / "buchungen.jsonl").write_text(
+            "{}\n", encoding="utf-8",
+        )
+        schreibe_zuordnungen("kraken", self.exchange, [
+            Zuordnung("k", "r-a", self.txid_a, 1, 10, "betrag_zeit", "bestaetigt"),
+            Zuordnung("k", "r-b", self.txid_b, 0, 20, "betrag_zeit", "vorschlag"),
+        ])
+        schreibe_zuordnungen("andere", self.exchange, [
+            Zuordnung("a", "r-c", self.txid_c, 2, 30, "adresse", "bestaetigt"),
+        ])
+        (self.cache / f"{self.kennung}.json").write_text(json.dumps({
+            "utxos": [{"txid": self.txid_a, "vout": 1, "value": 10}],
+        }), encoding="utf-8")
+        (self.cache / f"{self.kennung}_verlauf.json").write_text(json.dumps([
+            {"txid": self.txid_b, "vout": 0, "value": 20},
+        ]), encoding="utf-8")
+
+    def test_wallet_loescht_nur_eigene_empfaenge(self):
+        from core.boerse.speicher import lies_buchungen, lies_zuordnungen
+        from core.boerse.zuordnung import (
+            erklaerung_fuer_outpoint,
+            loesche_zuordnungen,
+            outpoints_eines_wallets,
+        )
+
+        self._lege_an()
+        vorher = (self.exchange / "kraken" / "buchungen.jsonl").read_text(encoding="utf-8")
+        ops = outpoints_eines_wallets(self.cache, self.kennung.upper())
+        self.assertEqual(ops, {(self.txid_a, 1), (self.txid_b, 0)})
+        erg = loesche_zuordnungen(self.exchange, ops)
+        self.assertEqual(erg["geloescht"], 2)
+        self.assertEqual(lies_zuordnungen("kraken", self.exchange), ())
+        rest = lies_zuordnungen("andere", self.exchange)
+        self.assertEqual(len(rest), 1)
+        self.assertEqual(rest[0].txid, self.txid_c)
+        self.assertEqual(
+            (self.exchange / "kraken" / "buchungen.jsonl").read_text(encoding="utf-8"),
+            vorher,
+        )
+        self.assertEqual(len(lies_buchungen("kraken", self.exchange)), 0)
+        self.assertIsNone(
+            erklaerung_fuer_outpoint(self.txid_a, 1, self.exchange),
+        )
+        self.assertEqual(
+            erklaerung_fuer_outpoint(self.txid_c, 2, self.exchange)["status"],
+            "bestaetigt",
+        )
+        self.assertTrue((self.cache / f"{self.kennung}.json").is_file())
+
+    def test_leere_menge_und_alles(self):
+        from core.boerse.speicher import lies_zuordnungen
+        from core.boerse.zuordnung import loesche_zuordnungen, outpoints_eines_wallets
+
+        self._lege_an()
+        leer = loesche_zuordnungen(self.exchange, set())
+        self.assertEqual(leer["geloescht"], 0)
+        self.assertEqual(len(lies_zuordnungen("kraken", self.exchange)), 2)
+        self.assertEqual(outpoints_eines_wallets(self.cache, "fedcba9876543210"), set())
+        alles = loesche_zuordnungen(self.exchange, None)
+        self.assertEqual(alles["geloescht"], 3)
+        self.assertEqual(lies_zuordnungen("kraken", self.exchange), ())
+        self.assertEqual(lies_zuordnungen("andere", self.exchange), ())
+        self.assertTrue((self.exchange / "kraken" / "buchungen.jsonl").is_file())
+
+    def test_kennung_ungueltig(self):
+        from core.boerse.zuordnung import outpoints_eines_wallets
+
+        for kennung in ("kurz", "../etc/passwd", "0123456789abcdeg"):
+            with self.subTest(kennung=kennung):
+                with self.assertRaises(ValueError):
+                    outpoints_eines_wallets(self.cache, kennung)
+
+
 if __name__ == "__main__":
     unittest.main()
 
