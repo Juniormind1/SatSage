@@ -293,6 +293,14 @@ def _zuordnung_fns(state: AppState):
     return blockzeit_abruf(wurzel, client), eingang_abruf(wurzel, client)
 
 
+def api_exchange_zuordnungen_fortschritt(state: AppState, query: dict) -> dict:
+    """Zahl der Zuweisungen im laufenden Vorschlags-Lauf. Keine Kennungen."""
+    del state, query
+    from core.boerse import zuordnung
+
+    return zuordnung.fortschritt_stand()
+
+
 def api_exchange_zuordnungen_vorschlagen(state: AppState, payload: dict) -> dict:
     """Vorschläge neu rechnen. Bestätigt und abgelehnt bleiben erhalten."""
     from server import ApiError
@@ -308,18 +316,25 @@ def api_exchange_zuordnungen_vorschlagen(state: AppState, payload: dict) -> dict
     slugs = [boerse.slug_aus_name(slug)] if slug else speicher.v2_slugs(wurzel)
     blockzeit_fn, tx_fn = _zuordnung_fns(state)
     ergebnisse = []
-    for s in slugs:
-        if not speicher.ist_v2(s, wurzel):
-            raise ApiError(404, "Keine importierten Buchungen für diese Börse.")
-        erg = zuordnung.aktualisiere_zuordnungen(
-            s, wurzel, state.cache_dir, schwellen=_schwellen_aus_state(state),
-            blockzeit_fn=blockzeit_fn, tx_fn=tx_fn,
-        )
-        # Anzeige-Felder nur in der API-Antwort, nicht in der gespeicherten Datei.
-        if isinstance(erg, dict) and "zuordnungen" in erg:
-            gespeichert = speicher.lies_zuordnungen(s, wurzel)
-            erg["zuordnungen"] = _zuordnungen_fuer_gui(state, s, gespeichert)
-        ergebnisse.append(erg)
+    zuordnung.fortschritt_starten()
+    try:
+        for s in slugs:
+            if not speicher.ist_v2(s, wurzel):
+                raise ApiError(404, "Keine importierten Buchungen für diese Börse.")
+            erg = zuordnung.aktualisiere_zuordnungen(
+                s, wurzel, state.cache_dir, schwellen=_schwellen_aus_state(state),
+                blockzeit_fn=blockzeit_fn, tx_fn=tx_fn,
+            )
+            # Anzeige-Felder nur in der API-Antwort, nicht in der gespeicherten Datei.
+            if isinstance(erg, dict) and "zuordnungen" in erg:
+                gespeichert = speicher.lies_zuordnungen(s, wurzel)
+                erg["zuordnungen"] = _zuordnungen_fuer_gui(state, s, gespeichert)
+            ergebnisse.append(erg)
+            zuordnung.fortschritt_setzen(
+                sum(len(e.get("zuordnungen") or []) for e in ergebnisse)
+            )
+    finally:
+        zuordnung.fortschritt_beenden()
     return {"exchanges": ergebnisse}
 
 

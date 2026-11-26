@@ -96,6 +96,9 @@ python3-tk_*.deb
 exchange_reports/
 
 # Börsen-Exporte und private Daten (M0). Fixtures nur unter tests/fixtures/boerse/.
+# Laufprotokoll gehört nach logs/ (dort schon ignoriert). Eine Kopie im
+# Projektroot bleibt genauso außen.
+/boerse.log
 /*.csv
 /*.tsv
 /*.xlsx

@@ -90,7 +90,7 @@ Zahlen: Methoden | Zeilen. Dateien mit einem Satz Zweck.
 | `test_steuer_leere_achse_js.py` | 3 | leerer Plot |
 | `test_steuer_scorecard_js.py` | 1 | Scorecard ohne Reload |
 | `test_klaeren_vorab_scan_js.py` | 1 | „klären“ nur Wallets ohne Bestand |
-| `test_selbstanzeige.py` | 7 | Sat-Geschichte FIFO |
+| `test_selbstanzeige.py` | 9 | Sat-Geschichte FIFO, Börsenbeleg im Export |
 | `test_bericht_wallet.py` | 12 | Wallet-Etikett in Berichten |
 | `test_listen_fenster.py` | 28 | seitenweise UTXO-/Listen |
 

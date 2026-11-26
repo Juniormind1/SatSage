@@ -865,7 +865,7 @@
   "tax.netzOwn": "own predecessor",
   "tax.netzFocus": "selected output · output time",
   "tax.netzForeign": "foreign · branch ends here",
-  "tax.netzExchange": "Exchange transfer — the branch ends here",
+  "tax.netzExchange": "Exchange purchases — the branch ends here",
   "tax.netzCoinbase": "coinbase · branch ends here",
   "tax.netzHorizonNode": "tax horizon · not traced further",
   "tax.netzGap": "gap · origin stops here",

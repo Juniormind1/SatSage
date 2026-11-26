@@ -343,22 +343,22 @@ def lot_ring(
     }
 
 
-def _boerse_zugeordnet(key: str) -> bool:
-    """True, wenn dieser Output einem Börsentransfer zugeordnet ist.
+def _hat_boerse_kaeufe(key: str, overlay) -> bool:
+    """True, wenn an diesem Output Käufe der Börsenhistorie hängen.
 
-    Vorschlag und Bestätigung zählen. Abgelehnt bleibt ein fremder Eingang.
+    Nur FIFO-Lose mit Kaufart ``kauf``. Eine Zuordnung ohne Käufe und eine
+    reine Einzahlung lassen den fremden Eingang gestrichelt.
     """
+    if overlay is None:
+        return False
     treffer = re.fullmatch(r"([0-9a-fA-F]{64}):(\d+)", str(key or ""))
     if not treffer:
         return False
-    try:
-        from core.boerse.zuordnung import erklaerung_fuer_outpoint
-        info = erklaerung_fuer_outpoint(treffer.group(1), int(treffer.group(2)))
-    except Exception:
-        return False
-    if not isinstance(info, dict):
-        return False
-    return info.get("status") in {"vorschlag", "bestaetigt"}
+    lose = overlay.lose_fuer_outpoint(treffer.group(1), int(treffer.group(2)))
+    return any(
+        getattr(los, "kauf_art", "") == "kauf" and int(getattr(los, "sats", 0) or 0) > 0
+        for los in lose or ()
+    )
 
 
 def _typ(knoten: dict) -> str:
@@ -656,6 +656,7 @@ def flach(
     block_zeit: Callable[[int], int | None] | None = None,
     max_knoten: int = MAX_KNOTEN,
     fifo: FifoKontext | None = None,
+    boerse=None,
 ) -> dict:
     """
     Flaches Herkunftsnetz des Fokus-UTXO aus dem gespeicherten UI-Baum.
@@ -775,8 +776,8 @@ def flach(
                 "n": 0,
                 **zeitfelder(output_zeit(kind, block_zeit)),
             }
-            # Der fremde Eingang gehört zum Auszahlungshub, der zugeordnet ist.
-            if typ == TYP_FREMD and _boerse_zugeordnet(eltern_key):
+            # Pfeil nur, wenn die Börsenhistorie Käufe an diesen Output hängt.
+            if typ == TYP_FREMD and _hat_boerse_kaeufe(eltern_key, boerse):
                 eintrag["boerse"] = True
             neu(key, eintrag)
             kante(key, eltern_key, 0.0, eigen)

@@ -15,7 +15,9 @@
   /** @type {Array<[RegExp, string|((...a:string[])=>string)]>} */
   const MUSTER = [
     [/^Zuordnung startet…$/, "Matching starts…"],
+    [/^Zuordnung läuft noch, (\d+) s… · (.+) Zuweisungen$/, "Matching still running, $1 s… · $2 assignments"],
     [/^Zuordnung läuft noch, (\d+) s…$/, "Matching still running, $1 s…"],
+    [/^Zuordnung fertig: (.+) Zuweisungen\.$/, "Matching finished: $1 assignments."],
     [/^Zuordnung fertig\.$/, "Matching finished."],
     [/^Automatch läuft noch, (\d+) s…$/, "Automatch still running, $1 s…"],
     [/^Zuordnung fehlgeschlagen: (.+)$/, "Matching failed: $1"],

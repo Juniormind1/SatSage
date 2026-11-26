@@ -1,6 +1,7 @@
 """Auszahlung ↔ On-Chain-Empfang, nur als Erklärung (Stufe 1)."""
 from __future__ import annotations
 
+import threading
 from collections import defaultdict
 from dataclasses import dataclass
 
@@ -19,6 +20,31 @@ from core.boerse.schwellen import (
     standard as standard_schwellen,
     zeit_abstand_s,
 )
+
+_fortschritt_lock = threading.Lock()
+_fortschritt = {"aktiv": False, "zuweisungen": 0}
+
+
+def fortschritt_starten() -> None:
+    with _fortschritt_lock:
+        _fortschritt["aktiv"] = True
+        _fortschritt["zuweisungen"] = 0
+
+
+def fortschritt_setzen(zuweisungen: int) -> None:
+    with _fortschritt_lock:
+        _fortschritt["zuweisungen"] = max(0, int(zuweisungen))
+
+
+def fortschritt_beenden() -> None:
+    with _fortschritt_lock:
+        _fortschritt["aktiv"] = False
+
+
+def fortschritt_stand() -> dict:
+    with _fortschritt_lock:
+        return {"aktiv": bool(_fortschritt["aktiv"]), "zuweisungen": int(_fortschritt["zuweisungen"])}
+
 
 # Re-Export: bestehende Tests und Aufrufer nutzen die Konstanten weiter.
 # Idee nach Kassiber (MIT): exakte TxID mit genau einem eigenen Output
@@ -86,6 +112,7 @@ def schlage_vor(
     }
 
     zuordnungen: list[Zuordnung] = list(fest.values())
+    fortschritt_setzen(len(zuordnungen))
     luecken: list[str] = []
     quarantaene: list[dict] = []
     kein_hop: list[str] = []
@@ -126,6 +153,7 @@ def schlage_vor(
         for z in ergebnis[0]:
             if z.status == "bestaetigt":
                 belegt.add((z.txid, z.vout))
+        fortschritt_setzen(len(zuordnungen))
 
     merken: dict[tuple[str, str], list[KettenEmpfang]] = {}
     for b in ohne_txid + rest:
@@ -137,12 +165,14 @@ def schlage_vor(
             quarantaene.append(q)
         elif luecke:
             luecken.append(b.ref)
+        fortschritt_setzen(len(zuordnungen))
 
     _verfeinere(
         buchungen, empfange, zuordnungen, quarantaene, belegt, s, merken,
         blockzeit_fn, tx_fn,
     )
     lauf = ZuordnungLauf(tuple(zuordnungen), tuple(luecken), tuple(quarantaene), tuple(kein_hop))
+    fortschritt_setzen(len(lauf.zuordnungen))
     n_aus = sum(1 for b in buchungen if b.art is Art.BTC_AUSGANG)
     protokoll.nach_zuordnung(
         n_auszahlungen=n_aus,
@@ -225,6 +255,7 @@ def _verfeinere(
 
     if blockzeit_fn is None and tx_fn is None:
         return
+    fortschritt_setzen(len(zuordnungen))
     nach_buchung = {(b.konto, b.ref): b for b in buchungen}
     nach_empfang = {(e.txid.lower(), int(e.vout)): e for e in empfange}
     infos: dict[str, EingangInfo] = {}
@@ -251,6 +282,7 @@ def _verfeinere(
         geladen = info(z.txid)
         if geladen is not None:
             samen[z.txid.lower()] = geladen
+        fortschritt_setzen(len(zuordnungen))
 
     cluster = cluster_txids(samen)
 
@@ -284,7 +316,9 @@ def _verfeinere(
             })
             continue
         behalten.append(anreichern(z))
+        fortschritt_setzen(len(behalten))
     zuordnungen[:] = behalten
+    fortschritt_setzen(len(zuordnungen))
 
     for (konto, ref), liste in list(merken.items()):
         if any(z.konto == konto and z.auszahlung_ref == ref for z in zuordnungen):
@@ -306,6 +340,7 @@ def _verfeinere(
         z = anreichern(z)
         zuordnungen.append(z)
         belegt.add((z.txid.lower(), int(z.vout)))
+        fortschritt_setzen(len(zuordnungen))
         quarantaene[:] = [
             q for q in quarantaene
             if not (q.get("konto") == konto and q.get("ref") == ref and q.get("grund") == "mehrere Kandidaten")

@@ -504,15 +504,22 @@ function setzeZuordnungWarten(an) {
   if (automatch) automatch.disabled = Boolean(an) || zuordnungSicher === 0;
 }
 
-async function mitZuordnungLauf(startText, taktText, arbeit, endeText) {
+async function mitZuordnungLauf(startText, taktText, arbeit, endeText, optionen = {}) {
   if (zuordnungLaeuft) return;
   zuordnungLaeuft = true;
   setzeZuordnungWarten(true);
   logZeile(startText);
   const beginn = Date.now();
-  const takt = window.setInterval(() => {
+  const takt = window.setInterval(async () => {
     const sek = Math.max(10, Math.round((Date.now() - beginn) / 1000));
-    logZeile(taktText(sek));
+    let zuweisungen = null;
+    if (optionen.zuweisungen) {
+      try {
+        const stand = await api("/exchange-reports/zuordnungen/fortschritt", { timeoutMs: 4000 });
+        if (stand && typeof stand.zuweisungen === "number") zuweisungen = stand.zuweisungen;
+      } catch (_) { /* Sekunden bleiben, die Zahl fehlt in dieser Zeile */ }
+    }
+    logZeile(taktText(sek, zuweisungen));
   }, 10_000);
   try {
     const erg = await arbeit();
@@ -603,7 +610,11 @@ function zeichneBoersenZuordnungen(stand) {
 }
 
 async function aktualisiereBoersenZuordnungen() {
-  await mitZuordnungLauf("Zuordnung startet…", (sek) => `Zuordnung läuft noch, ${sek} s…`, async () => {
+  await mitZuordnungLauf("Zuordnung startet…", (sek, n) => (
+    typeof n === "number"
+      ? `Zuordnung läuft noch, ${sek} s… · ${formatZahl(n)} Zuweisungen`
+      : `Zuordnung läuft noch, ${sek} s…`
+  ), async () => {
     const erg = await api("/exchange-reports/zuordnungen/vorschlagen", {
       methode: "POST",
       daten: {},
@@ -611,10 +622,12 @@ async function aktualisiereBoersenZuordnungen() {
     });
     const luecken = (erg.exchanges || []).reduce((n, e) => n + (e.luecken || []).length, 0);
     const hop = (erg.exchanges || []).reduce((n, e) => n + (e.kein_hop || []).length, 0);
+    const n = (erg.exchanges || []).reduce((s, e) => s + ((e.zuordnungen || []).length), 0);
     if (luecken) meldung(t("sources.exchangeLuecken", { anzahl: formatZahl(luecken) }), "info");
     if (hop) meldung(t("sources.exchangeKeinHop", { anzahl: formatZahl(hop) }), "info");
     await ladeBoersenZuordnungen();
-  }, "Zuordnung fertig.");
+    return n;
+  }, (n) => `Zuordnung fertig: ${formatZahl(n || 0)} Zuweisungen.`, { zuweisungen: true });
 }
 
 async function automatchBoersenZuordnungen() {

@@ -249,7 +249,7 @@ class TestEinUndAusstieg(unittest.TestCase):
         self.assertNotIn("netz-boerse", r["ohneKlasse"])
         self.assertIn("tax.netzForeign", r["ohneTip"])
         de = json.loads((WEB / "locales" / "de.json").read_text(encoding="utf-8"))
-        self.assertEqual(de["tax.netzExchange"], "Börsentransfer - hier endet der Zweig")
+        self.assertEqual(de["tax.netzExchange"], "Börsenkäufe - hier endet der Zweig")
         css = (WEB / "style.css").read_text(encoding="utf-8")
         self.assertIn(".netz-knoten.netz-boerse", css)
         self.assertIn("border-style: solid", css[css.index(".netz-knoten.netz-boerse"):css.index(".netz-knoten.netz-boerse") + 400])

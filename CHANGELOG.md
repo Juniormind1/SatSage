@@ -9,6 +9,12 @@ Neue Einträge oben. Format angelehnt an [Keep a Changelog](https://keepachangel
 
 ## [Unveröffentlicht]
 
+- **Herkunftsnetz:** Der Pfeil in der Ringmitte erscheint nur, wenn an diesem Output Käufe aus der Börsenhistorie hängen. Eine Zuordnung ohne Käufe und eine reine Einzahlung bleiben der gestrichelte Kreis eines externen Zuflusses. Der Tooltip heißt „Börsenkäufe - hier endet der Zweig“.
+
+- **Börsenhistorie · Zuordnung:** Die Meldung „Zuordnung läuft noch“ nennt die Zahl der schon entstandenen Zuweisungen. Am Ende steht dieselbe Zahl.
+
+- **Bericht Sat-Geschichte:** HTML und CSV zeigen Börsenkäufe, wenn eine bestätigte Auszahlung und die Tradehistorie einen Zufluss wenigstens zum Teil erklären. Datum, Menge und Einzelkaufpreis stehen als Börsenbeleg neben der On-Chain-Anschaffung. Ohne Börsenhistorie bleibt der Bericht wie bisher.
+
 - **Anmeldung · Touch ID (macOS, opt-in):** Auf einem Mac mit Touch ID lässt sich das Passwort beim Anmelden durch den Fingerabdruck ersetzen. Aktivieren geht nach dem Login (Häkchen auf der Anmeldeseite) oder in Einstellungen · Passwort, nur mit dem getippten Passwort. Das Passwortfeld bleibt immer da. Passwort ändern oder löschen, „Passwort vergessen“ und geänderte Fingerabdrücke schalten Touch ID ab. Nur am Mac selbst, nicht über das Netzwerk. Linux, Windows, StartOS und Umbrel ändern sich nicht. Der macOS-Build braucht dafür `swiftc` (Xcode Command Line Tools), sonst entsteht er ohne Touch ID. Diagnose steht in `logs/touchid.log`: nur Codes (LAError, Keychain-OSStatus, Gate, Dauer), nie das Passwort.
 
 - **Börsenhistorie · Zuordnung:** Auszahlungen können einem eigenen Empfang zugeordnet werden (exakte TxID automatisch, sonst Vorschlag über Adresse oder Betrag und Zeit). Der Abgleich liest auch bereits ausgegebene Empfänge aus dem Verlauf, nicht nur den heutigen UTXO-Bestand. Bestätigen und Ablehnen ändert nur die Erklärung. Datum, Grundlage und Farbe im Herkunftsbaum und im Steuerjahr bleiben unverändert. Der Lauf schreibt Zähler nach `logs/boerse.log` (keine TxIDs, keine Beträge). Fehlt im Verlauf die Blockzeit, wird sie aus der gespeicherten Blockhöhe nachgetragen.

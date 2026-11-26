@@ -166,6 +166,77 @@ def pnl_summen(eintraege: list[dict], *, pnl: bool) -> dict[str, str]:
     return {w: _fiat_text(v) or "0.00" for w, v in summen.items()}
 
 
+def _kanten_aus_spur(baum: dict) -> tuple[str, int, list[dict]]:
+    """Kanten vom Vorfahren zum Empfang, sats = Betrag des Vorfahren."""
+    root = baum.get("root") if isinstance(baum, dict) else None
+    if not isinstance(root, dict):
+        return "", 0, []
+    txid = str(root.get("txid") or "").strip()
+    try:
+        vout = int(root.get("vout") or 0)
+        fokus_sats = int(root.get("amount_sats") or 0)
+    except (TypeError, ValueError):
+        return "", 0, []
+    if len(txid) != 64:
+        return "", 0, []
+    fokus = f"{txid}:{vout}"
+    kinder = baum.get("children")
+    if kinder is None:
+        kinder = root.get("children") or []
+    kanten: list[dict] = []
+
+    def walk(nach: str, knoten_kinder) -> None:
+        for kind in knoten_kinder or []:
+            if not isinstance(kind, dict):
+                continue
+            von = str(kind.get("from_utxo") or "").strip()
+            try:
+                sats = int(kind.get("amount_sats") or 0)
+            except (TypeError, ValueError):
+                sats = 0
+            if von and sats > 0:
+                kanten.append({"von": von, "nach": nach, "sats": sats})
+                walk(von, kind.get("children"))
+
+    walk(fokus, kinder)
+    return fokus, fokus_sats, kanten
+
+
+def lose_fuer_empfang(
+    txid: str,
+    vout: int,
+    sats: int,
+    overlay,
+    *,
+    baum: dict | None = None,
+) -> tuple[BoerseLos, ...]:
+    """FIFO-Lose einer bestätigten Auszahlung, die in diesen Empfang fließen.
+
+    Zuerst der Empfang selbst. Sonst die Vorfahren im gespeicherten
+    Herkunftsbaum. Die Menge wird auf *sats* gekürzt, älteste Lose zuerst.
+    Reicht die Historie nicht, kommt nur der gedeckte Teil zurück.
+    """
+    if overlay is None or int(sats) <= 0:
+        return ()
+    direkt = overlay.lose_fuer_outpoint(str(txid), int(vout))
+    if direkt:
+        return nimm_lose(direkt, int(sats))
+    if not baum:
+        return ()
+    fokus, fokus_sats, kanten = _kanten_aus_spur(baum)
+    if not fokus or not kanten:
+        return ()
+    lose = lose_im_netz(
+        {
+            "fokus_key": fokus,
+            "fokus_sats": fokus_sats or int(sats),
+            "kanten": kanten,
+        },
+        overlay,
+    )
+    return nimm_lose(lose, int(sats)) if lose else ()
+
+
 def lose_im_netz(netz: dict, overlay) -> tuple[BoerseLos, ...]:
     """FIFO-Lose entlang des Herkunftsnetzes, ohne anteiliges Mischen."""
     from core.herkunftsnetz import _schluessel_outpoint

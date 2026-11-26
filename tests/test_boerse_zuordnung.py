@@ -8,6 +8,9 @@ from core.boerse.modell import Art, Buchung, Zuordnung
 from core.boerse.zuordnung import (
     FENSTER_NACH_S,
     KettenEmpfang,
+    fortschritt_beenden,
+    fortschritt_stand,
+    fortschritt_starten,
     mergen,
     nach_outpoint,
     schlage_vor,
@@ -63,6 +66,19 @@ def _empf(
 
 
 class TxidExaktTest(unittest.TestCase):
+    def test_fortschritt_zaehlt_zuweisungen(self):
+        fortschritt_starten()
+        try:
+            lauf = schlage_vor(
+                [_aus("STSYN-1", txid_wert=KETTE)],
+                [_empf(KETTE)],
+            )
+            self.assertEqual(fortschritt_stand()["zuweisungen"], len(lauf.zuordnungen))
+            self.assertEqual(fortschritt_stand()["zuweisungen"], 1)
+        finally:
+            fortschritt_beenden()
+        self.assertFalse(fortschritt_stand()["aktiv"])
+
     def test_eine_tx_ein_output_wird_bestaetigt(self):
         lauf = schlage_vor(
             [_aus("STSYN-1", txid_wert=KETTE)],

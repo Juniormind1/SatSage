@@ -341,11 +341,14 @@ def api_tax_herkunftsnetz(
         return xpub_cache.load_cached_block_time(hoehe, state.immutable_cache_dir)
 
     # Dieselben Anteile wie der Lot-Ring der Auswertung: FIFO je Output.
+    from core.boerse.overlay import BoerseKontext
+
     netz = herkunftsnetz.flach(
         baum, fokus_key, skala, block_zeit=block_zeit,
         fifo=herkunftsnetz.FifoKontext.aus_cache(
             state.immutable_cache_dir, getattr(state, "wallet_ctx", None),
         ),
+        boerse=BoerseKontext.aus_speicher(),
     )
     from core import wallets as wallets_mod
 

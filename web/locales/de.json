@@ -865,7 +865,7 @@
   "tax.netzOwn": "eigener Vorgänger",
   "tax.netzFocus": "gewählter Output · Output-Zeit",
   "tax.netzForeign": "fremd · hier endet der Zweig",
-  "tax.netzExchange": "Börsentransfer - hier endet der Zweig",
+  "tax.netzExchange": "Börsenkäufe - hier endet der Zweig",
   "tax.netzCoinbase": "Coinbase · hier endet der Zweig",
   "tax.netzHorizonNode": "Steuer-Horizont · nicht weiter verfolgt",
   "tax.netzGap": "Lücke · Herkunft hier abgebrochen",
