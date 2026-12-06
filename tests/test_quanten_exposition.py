@@ -99,6 +99,19 @@ class TestKlassifikation(unittest.TestCase):
             P2WPKH,
         )
 
+
+    def test_netz_wird_nicht_gefiltert(self):
+        """Die Karte prüft den Typ, nicht das Netz.
+
+        Dieselbe Linie wie beim Adress-Werkzeug: eine gültige Adresse wird
+        eingeordnet, auch wenn sie zu einem anderen Netz gehört. Ein Netzfilter
+        hier würde eine Typauskunft mit einer Besitzprüfung verwechseln.
+        """
+        mainnet = "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4"
+        treffer = pruefe_adresse(mainnet)
+        self.assertEqual(treffer["status"], "ok")
+        self.assertEqual(treffer["typ"], "p2wpkh")
+
     def test_api_adresse(self):
         main.set_chain_network("main")
         koerper = api_tools_quanten_adresse(_State(), {"address": P2WPKH})

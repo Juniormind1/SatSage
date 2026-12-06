@@ -91,6 +91,15 @@ jobs:
           SATSAGE_SPLASH: "0"
         run: python3 lab/regtest/scripts/verify_electrs_gap.py
 
+      - name: Quanten-Exposition
+        env:
+          NETWORK: regtest
+          TOR_AUTOSTART: "0"
+          SATSAGE_ANSI_MENU: "0"
+          SATSAGE_TERMINAL_MENU: "0"
+          SATSAGE_SPLASH: "0"
+        run: python3 lab/regtest/scripts/verify_quanten_exposition.py
+
       - name: Klassifikation und Sanktions-Hops
         env:
           TOR_AUTOSTART: "0"
