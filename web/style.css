@@ -2347,6 +2347,16 @@ input[type="text"].fifo-ziel-fee.ungueltig {
   padding-left: 1.1rem;
 }
 .tools-schatz-liste li { margin: 0 0 6px; }
+.tools-quanten-liste { list-style: disc; }
+.tools-quanten-liste li::marker { color: var(--blass); }
+.tools-quanten-liste li.quanten-rot::marker { color: var(--krit); }
+.tools-quanten-liste li.quanten-gelb::marker { color: var(--warn); }
+.tools-quanten-liste li.quanten-gruen::marker { color: var(--gut); }
+.tools-quanten-liste .ankunft-link { color: var(--text); }
+.tools-quanten-liste .ankunft-link:hover { color: var(--akzent); }
+.tools-ergebnis-quanten-rot { color: var(--krit); font-weight: 650; }
+.tools-ergebnis-quanten-gelb { color: var(--warn); font-weight: 650; }
+.tools-ergebnis-quanten-gruen { color: var(--gut); font-weight: 650; }
 .trace-fokus-leiste {
   display: flex;
   flex-wrap: wrap;

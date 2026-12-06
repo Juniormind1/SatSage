@@ -8,11 +8,11 @@ die Einordnung:
 
 | Fall | Wallet | Erwartung |
 |---|---|---|
-| 1 | legacy (p2pkh) | ``beim_ausgeben`` |
-| 2 | segwit (p2wpkh) | ``beim_ausgeben`` |
+| 1 | legacy (p2pkh) | Einzelfeld ``beim_ausgeben`` (nur Skript-Typ) |
+| 2 | segwit (p2wpkh) | Einzelfeld ``beim_ausgeben`` (nur Skript-Typ) |
 | 3 | bech32m (p2tr) | ``offen`` |
 | 4 | Müll statt Adresse | ``ungueltig`` |
-| 5 | Bestand | offen = genau das Taproot-UTXO, Rest bei ``beim_ausgeben`` |
+| 5 | Bestand | offen = genau das Taproot-UTXO; P2PKH und P2WPKH ``nicht_geprueft``, weil der Lauf keinen fertigen Verlauf hat |
 
 Die Wallets heißen ``lab-quanten-pkh``, ``-wpkh``, ``-tr`` und stehen **nicht**
 in ``WALLET_*`` der Lab-Env — geprüft wird gegen eine eigene Kopie.
@@ -257,11 +257,12 @@ def _pruefe_bestand(port: int, token: str, stand: dict[str, dict]) -> int:
         time.sleep(1)
     if ergebnis is None:
         return _fehler("Bestand-Job lief nach 120 s noch nicht durch.")
-    # Erwartung aus dem Node selbst: das zählt unabhängig von Wiederholungen.
+    # Frischer Cache: UTXO-Scan, kein fertiger Verlauf. P2PKH und P2WPKH
+    # sind dann „nicht geprüft“, Taproot bleibt „offen“.
     rpc = _rpc()
-    soll = {"offen": [0, 0], "beim_ausgeben": [0, 0]}
+    soll = {"offen": [0, 0], "nicht_geprueft": [0, 0]}
     for name, daten in stand.items():
-        stufe = "offen" if daten["adresstyp"] == "bech32m" else "beim_ausgeben"
+        stufe = "offen" if daten["adresstyp"] == "bech32m" else "nicht_geprueft"
         for utxo in _bestand(rpc, name):
             soll[stufe][0] += 1
             soll[stufe][1] += int(round(float(utxo["amount"]) * 100_000_000))
@@ -284,10 +285,10 @@ def _pruefe_bestand(port: int, token: str, stand: dict[str, dict]) -> int:
             f"{ergebnis.get('offen_sats')} sats, erwartet {soll['offen']}"
         )
     stufen = {s["stufe"]: s for s in ergebnis.get("stufen") or []}
-    spaeter = stufen.get("beim_ausgeben") or {}
-    if (spaeter.get("anzahl"), spaeter.get("sats")) != tuple(soll["beim_ausgeben"]):
+    spaeter = stufen.get("nicht_geprueft") or {}
+    if (spaeter.get("anzahl"), spaeter.get("sats")) != tuple(soll["nicht_geprueft"]):
         return _fehler(
-            f"beim_ausgeben: {spaeter}, erwartet {soll['beim_ausgeben']}"
+            f"nicht_geprueft: {spaeter}, erwartet {soll['nicht_geprueft']}"
         )
     oben = (ergebnis.get("liste") or [{}])[0]
     if oben.get("typ") != "p2tr" or oben.get("stufe") != "offen":
@@ -295,7 +296,7 @@ def _pruefe_bestand(port: int, token: str, stand: dict[str, dict]) -> int:
     if oben.get("value_sats") != max(soll["offen"][1], 0) and soll["offen"][0] == 1:
         return _fehler(f"Taproot-Betrag in der Liste: {oben.get('value_sats')}")
     print(
-        "  OK  Bestand: %d offen (%d sats), %d beim Ausgeben (%d sats), "
+        "  OK  Bestand: %d offen (%d sats), %d nicht geprüft (%d sats), "
         "Taproot zuerst" % (
             ergebnis["offen_anzahl"], ergebnis["offen_sats"],
             spaeter.get("anzahl", 0), spaeter.get("sats", 0),

@@ -9,8 +9,10 @@ import main
 from core.quanten_exposition import (
     LISTE_DECKEL,
     STUFE_BEIM_AUSGEBEN,
+    STUFE_NICHT_GEPRUEFT,
     STUFE_OFFEN,
     STUFE_UNKLAR,
+    STUFE_VEROEFFENTLICHT,
     bestand,
     klassifiziere_adresse,
     klassifiziere_script,
@@ -126,12 +128,30 @@ class TestBestand(unittest.TestCase):
     def setUp(self):
         main.set_chain_network("main")
 
-    def _lauf(self, cache: dict, eintraege=None):
+    def _lauf(self, cache: dict, eintraege=None, verlauf=None, wechsel=None):
         eintraege = eintraege or [_Eintrag("Cold Storage")]
         return bestand(
             eintraege=eintraege,
             lade_bestand=lambda s: cache.get(s),
+            lade_verlauf=lambda s: None if verlauf is None else verlauf.get(s),
+            ist_wechselgeld=wechsel,
         )
+
+    def _verlauf(self, adresse, txid="aa", vout=0, spent=False, extra=None, geplant=None):
+        eintraege = [{
+            "address": adresse, "txid": txid, "vout": vout, "spent": spent,
+        }]
+        if extra:
+            eintraege.extend(extra)
+        adressen = geplant if geplant is not None else [adresse]
+        return {
+            "eintraege": eintraege,
+            "meta": {
+                "incomplete": False,
+                "planned_addresses": adressen,
+                "scanned_addresses": [],
+            },
+        }
 
     def test_summen_und_reihenfolge(self):
         cache = {"xpub-test": [
@@ -144,13 +164,15 @@ class TestBestand(unittest.TestCase):
         self.assertEqual(ergebnis["gesamt_sats"], 8_000)
         self.assertEqual(ergebnis["offen_anzahl"], 1)
         self.assertEqual(ergebnis["offen_sats"], 5_000)
-        # Offene Ausgabe zuerst.
+        self.assertTrue(ergebnis["historie_offen"])
+        # Offene Ausgabe zuerst. Ohne Verlauf sind P2PKH und P2WPKH nicht geprüft.
         self.assertEqual(ergebnis["liste"][0]["txid"], "bb")
         self.assertEqual(ergebnis["liste"][0]["wallet"], "Cold Storage")
         self.assertEqual(ergebnis["liste"][0]["wallet_id"], "id-Cold Storage")
         stufen = {s["stufe"]: s for s in ergebnis["stufen"]}
         self.assertEqual(stufen[STUFE_OFFEN]["sats"], 5_000)
-        self.assertEqual(stufen[STUFE_BEIM_AUSGEBEN]["anzahl"], 2)
+        self.assertEqual(stufen[STUFE_NICHT_GEPRUEFT]["anzahl"], 2)
+        self.assertEqual(stufen[STUFE_BEIM_AUSGEBEN]["anzahl"], 0)
 
     def test_ohne_adresse_bleibt_unklar(self):
         """Eine bare P2PK-Ausgabe hat keine Adresse — nicht raten."""
@@ -179,6 +201,90 @@ class TestBestand(unittest.TestCase):
         self.assertEqual(ergebnis["weitere"], 7)
         self.assertEqual(ergebnis["offen_anzahl"], LISTE_DECKEL + 7)
 
+    def test_fertiger_verlauf_bleibt_mild(self):
+        cache = {"xpub-test": [
+            {"address": P2WPKH, "value": 1_000, "txid": "aa", "vout": 0},
+            {"address": P2SH, "value": 400, "txid": "sh", "vout": 0},
+        ]}
+        verlauf = {"xpub-test": self._verlauf(P2WPKH, geplant=[P2WPKH, P2SH])}
+        verlauf["xpub-test"]["eintraege"].append({
+            "address": P2SH, "txid": "sh", "vout": 0, "spent": False,
+        })
+        ergebnis = self._lauf(cache, verlauf=verlauf, wechsel=lambda s, a: False)
+        stufen = {zeile["address"]: zeile["stufe"] for zeile in ergebnis["liste"]}
+        self.assertEqual(stufen[P2WPKH], STUFE_BEIM_AUSGEBEN)
+        self.assertEqual(stufen[P2SH], STUFE_BEIM_AUSGEBEN)
+        self.assertFalse(ergebnis["historie_offen"])
+
+    def test_frueherer_spend_wird_veroeffentlicht(self):
+        cache = {"xpub-test": [
+            {"address": P2WPKH, "value": 1_000, "txid": "neu", "vout": 0},
+            {"address": P2PKH, "value": 2_000, "txid": "pkh", "vout": 1},
+            {"address": P2SH, "value": 300, "txid": "sh", "vout": 0},
+        ]}
+        extra = [
+            {"address": P2WPKH, "txid": "alt", "vout": 0, "spent": True},
+            {"address": P2PKH, "txid": "altpkh", "vout": 0, "spent": True},
+            {"address": P2SH, "txid": "altsh", "vout": 0, "spent": True},
+            {"address": P2PKH, "txid": "pkh", "vout": 1, "spent": False},
+            {"address": P2SH, "txid": "sh", "vout": 0, "spent": False},
+        ]
+        verlauf = {"xpub-test": self._verlauf(
+            P2WPKH, txid="neu", extra=extra,
+            geplant=[P2WPKH, P2PKH, P2SH],
+        )}
+        ergebnis = self._lauf(cache, verlauf=verlauf, wechsel=lambda s, a: False)
+        stufen = {zeile["address"]: zeile["stufe"] for zeile in ergebnis["liste"]}
+        self.assertEqual(stufen[P2WPKH], STUFE_VEROEFFENTLICHT)
+        self.assertEqual(stufen[P2PKH], STUFE_VEROEFFENTLICHT)
+        self.assertEqual(stufen[P2SH], STUFE_BEIM_AUSGEBEN)
+        self.assertFalse(ergebnis["historie_offen"])
+
+    def test_luecke_stuft_unbelegte_hash_adressen_herunter(self):
+        """Ein fehlender UTXO im Verlauf trifft das ganze Wallet, nicht nur die Zeile."""
+        cache = {"xpub-test": [
+            {"address": P2WPKH, "value": 1_000, "txid": "aa", "vout": 0},
+            {"address": P2PKH, "value": 2_000, "txid": "fehlt", "vout": 0},
+            {"address": P2TR, "value": 5_000, "txid": "tr", "vout": 0},
+        ]}
+        extra = [
+            {"address": P2WPKH, "txid": "alt", "vout": 0, "spent": True},
+        ]
+        verlauf = {"xpub-test": self._verlauf(
+            P2WPKH, extra=extra, geplant=[P2WPKH, P2PKH, P2TR],
+        )}
+        ergebnis = self._lauf(cache, verlauf=verlauf, wechsel=lambda s, a: False)
+        stufen = {zeile["txid"]: zeile["stufe"] for zeile in ergebnis["liste"]}
+        self.assertEqual(stufen["aa"], STUFE_VEROEFFENTLICHT)
+        self.assertEqual(stufen["fehlt"], STUFE_NICHT_GEPRUEFT)
+        self.assertEqual(stufen["tr"], STUFE_OFFEN)
+        self.assertTrue(ergebnis["historie_offen"])
+
+    def test_change_ohne_spend_ist_nicht_geprueft(self):
+        cache = {"xpub-test": [
+            {"address": P2WPKH, "value": 800, "txid": "aa", "vout": 0},
+        ]}
+        verlauf = {"xpub-test": self._verlauf(P2WPKH)}
+        ergebnis = self._lauf(
+            cache, verlauf=verlauf, wechsel=lambda s, a: a == P2WPKH,
+        )
+        self.assertEqual(ergebnis["liste"][0]["stufe"], STUFE_NICHT_GEPRUEFT)
+        self.assertTrue(ergebnis["historie_offen"])
+
+    def test_unvollstaendiger_lauf_und_altes_format(self):
+        cache = {"xpub-test": [
+            {"address": P2PKH, "value": 100, "txid": "aa", "vout": 0},
+        ]}
+        abbruch = self._verlauf(P2PKH)
+        abbruch["meta"]["incomplete"] = True
+        ergebnis = self._lauf(cache, verlauf={"xpub-test": abbruch})
+        self.assertEqual(ergebnis["liste"][0]["stufe"], STUFE_NICHT_GEPRUEFT)
+        alt = {"eintraege": abbruch["eintraege"], "meta": {
+            "incomplete": False, "planned_addresses": [], "scanned_addresses": [],
+        }}
+        ergebnis = self._lauf(cache, verlauf={"xpub-test": alt})
+        self.assertEqual(ergebnis["liste"][0]["stufe"], STUFE_NICHT_GEPRUEFT)
+
     def test_abriss_wird_weitergegeben(self):
         def abbruch():
             raise RuntimeError("abgebrochen")
@@ -203,6 +309,7 @@ class TestOberflaeche(unittest.TestCase):
             'id="tools-quanten-einzel"',
             'id="tools-quanten-wallet"',
             'id="tools-quanten-stufen"',
+            'tools-quanten-liste',
         ):
             self.assertIn(stelle, html)
         for sprache in ("de", "en"):
@@ -214,6 +321,9 @@ class TestOberflaeche(unittest.TestCase):
                 "tools.quantumGrenze",
                 "tools.quantumSummary",
                 "tools.quantumItem",
+                "tools.quantumPublished",
+                "tools.quantumUnchecked",
+                "tools.quantumHistoryGap",
             ):
                 self.assertIn(schluessel, katalog)
         # Die Karte steht zwischen Adress-Werkzeug und Cache-Suche.

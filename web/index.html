@@ -722,9 +722,10 @@
           </div>
           <p class="meta tools-erklaerung" data-i18n="tools.quantumLead">
             Ein Quantenrechner bricht die Signatur, sobald der Pubkey sichtbar ist.
-            P2PK und Taproot zeigen ihn ab Anlage, P2PKH, P2SH und SegWit erst in
-            dem Moment, in dem ausgegeben wird. Der Bestand kommt aus dem
-            UTXO-Cache, ohne Netzabfrage.
+            P2PK und Taproot zeigen ihn ab Anlage. Bei P2PKH und nativem SegWit
+            stuft ein früherer Spend derselben Adresse im Verlauf den heutigen
+            UTXO auf „schon veröffentlicht“. Fehlt der Verlauf, heißt es
+            „nicht geprüft“. Quelle sind UTXO-Cache und Verlauf, ohne neue Netzabfrage.
           </p>
           <div class="tools-zeile tools-schatz-zeile">
             <select id="tools-quanten-wallet" class="tools-eingabe"
@@ -741,7 +742,7 @@
             </button>
             <p id="tools-quanten-status" class="meta" hidden></p>
           </div>
-          <ul id="tools-quanten-stufen" class="tools-schatz-liste" hidden></ul>
+          <ul id="tools-quanten-stufen" class="tools-schatz-liste tools-quanten-liste" hidden></ul>
           <div class="tools-zeile">
             <input type="text" id="tools-quanten-adresse" class="tools-eingabe mono"
                    data-i18n-placeholder="tools.quantumAddressPlaceholder"
@@ -760,10 +761,11 @@
                aria-live="polite" hidden></p>
           </div>
           <p class="meta tools-erklaerung" data-i18n="tools.quantumGrenze">
-            Grenze: Wiederverwendete Adressen erkennt diese Einordnung nicht. Wer eine
-            P2PKH-Adresse zweimal benutzt hat, hat den Pubkey bereits beim ersten
-            Ausgeben veröffentlicht. P2PK-Ausgaben ohne Adresse im Cache bleiben
-            „unklar“ statt geraten.
+            P2SH und P2WSH bleiben „erst beim Ausgeben“, auch nach einem Spend.
+            P2PK ohne Adresse im Cache bleibt unklar. Adressen jenseits der
+            Suchlücke sieht die Karte nicht. Der Punkt ist rot, wenn der Pubkey
+            schon in der Chain steht, gelb, wenn der Verlauf nicht reicht, und
+            grün nur für „erst beim Ausgeben“ nach fertigem Verlauf.
           </p>
         </div>
 

@@ -752,9 +752,9 @@ bindeSchatzKnopf();
 
 /* ---------- Quanten-Exposition -------------------------------------------
    Zwei Wege in einer Karte: der Bestand aller Wallets nach Expositionsstufe
-   (Job, aus dem UTXO-Cache) und eine einzelne Adresse (synchron, ohne Netz).
-   Stufe „offen“ heißt: der Pubkey steht ab Anlage on-chain. „beim_ausgeben“
-   heißt: erst der Spend legt ihn offen. */
+   (Job, UTXO-Cache und vorhandener Verlauf) und eine einzelne Adresse
+   (synchron, nur der Skript-Typ). Rot: Pubkey schon in der Chain. Gelb:
+   Verlauf reicht nicht oder der Typ ist unklar. Grün: erst beim Ausgeben. */
 
 let quantenJobId = null;
 let quantenTimer = null;
@@ -797,8 +797,16 @@ function quantenEinzelErgebnis(text, art) {
   el.hidden = !text;
 }
 
+function quantenAmpel(stufe) {
+  if (stufe === "offen" || stufe === "schon_veroeffentlicht") return "rot";
+  if (stufe === "beim_ausgeben") return "gruen";
+  return "gelb";
+}
+
 function quantenStufenName(stufe) {
   if (stufe === "offen") return t("tools.quantumOpen");
+  if (stufe === "schon_veroeffentlicht") return t("tools.quantumPublished");
+  if (stufe === "nicht_geprueft") return t("tools.quantumUnchecked");
   if (stufe === "beim_ausgeben") return t("tools.quantumPending");
   return t("tools.quantumUnclear");
 }
@@ -815,7 +823,7 @@ function quantenKnopfStand() {
 
 function quantenZeile(daten) {
   const li = document.createElement("li");
-  if (daten.stufe === "offen") li.className = "tools-quanten-offen";
+  li.className = "quanten-" + quantenAmpel(daten.stufe);
   const knopf = document.createElement("button");
   knopf.type = "button";
   knopf.className = "ankunft-link";
@@ -866,6 +874,7 @@ function quantenSummenText(daten) {
     teile.push(`${quantenStufenName(stufe.stufe)}: ${stufe.anzahl} · ${formatSats(stufe.sats || 0)}`);
   }
   if (daten.weitere) teile.push(t("tools.quantumMore", { n: daten.weitere }));
+  if (daten.historie_offen) teile.push(t("tools.quantumHistoryGap"));
   return teile.join(" — ");
 }
 
@@ -979,7 +988,7 @@ async function pruefeQuantenAdresseEinzeln() {
     quantenEinzelErgebnis(t("tools.quantumAddressResult", {
       typ: daten.typ || "",
       stage: quantenStufenName(daten.stufe),
-    }), daten.stufe === "offen" ? "fremd" : "meine");
+    }), "quanten-" + quantenAmpel(daten.stufe));
   } catch (fehler) {
     const status = fehler && fehler.status;
     quantenEinzelErgebnis(

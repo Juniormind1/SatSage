@@ -399,6 +399,35 @@ def api_tools_schatzsuche(state: Any, payload: dict | None = None) -> dict:
     return job.as_dict()
 
 
+def _wechselgeld_adressen(schluessel: str, wallets: list, cache_dir) -> set[str]:
+    """Change-Adressen bis zum Scan-Ende, sonst bis zur halben Wallet-Tiefe."""
+    from core.derivation import derive_addresses_at_index
+
+    eintrag = next(
+        (e for e in wallets if getattr(e, "analyse_schluessel", None) == schluessel),
+        None,
+    )
+    ende = 0
+    try:
+        from server import main
+
+        roh = main.load_xpub_cache_entry(schluessel, cache_dir) or {}
+        ende = int(roh.get("scan_end_index") or 0)
+    except Exception:
+        ende = 0
+    haelfte = 1
+    if eintrag is not None:
+        haelfte = max(1, int(getattr(eintrag, "max_addresses", 0) or 0) // 2)
+    tiefe = min(10_000, max(ende, haelfte, 1))
+    menge: set[str] = set()
+    for index in range(tiefe):
+        try:
+            menge.update(derive_addresses_at_index(schluessel, 1, index))
+        except Exception:
+            break
+    return menge
+
+
 def api_tools_quanten_adresse(state: Any, payload: dict | None) -> dict:
     """
     Quanten-Exposition einer einzelnen Adresse: Skript-Typ und Stufe.
@@ -422,9 +451,9 @@ def api_tools_quanten_bestand(state: Any, payload: dict | None = None) -> dict:
     """
     Zählt den offenen Bestand aller Wallets nach Quanten-Exposition.
 
-    Rechnet über den UTXO-Cache, nicht über das Netz. Läuft als Job, weil
-    Cache und Labels großer Wallets dauern. 409, solange ein solcher Lauf
-    schon läuft.
+    Rechnet über UTXO-Cache und vorhandenen Verlauf, nicht über das Netz.
+    Läuft als Job, weil Cache und Labels großer Wallets dauern. 409, solange
+    ein solcher Lauf schon läuft.
     """
     from server import ApiError
 
@@ -453,9 +482,33 @@ def api_tools_quanten_bestand(state: Any, payload: dict | None = None) -> dict:
         def fortschritt(text: str) -> None:
             job.progress(text, log=True)
 
+        wechsel_cache: dict[str, set[str]] = {}
+
+        def ist_wechselgeld(schluessel: str, adresse: str) -> bool:
+            if schluessel not in wechsel_cache:
+                wechsel_cache[schluessel] = _wechselgeld_adressen(
+                    schluessel, wallets, state.cache_dir,
+                )
+            return adresse in wechsel_cache[schluessel]
+
+        def lade_verlauf(schluessel: str) -> dict | None:
+            eintraege = main.load_xpub_verlauf_cache(
+                schluessel, state.cache_dir,
+            )
+            if eintraege is None:
+                return None
+            return {
+                "eintraege": eintraege,
+                "meta": main.load_xpub_verlauf_scan_meta(
+                    schluessel, state.cache_dir,
+                ),
+            }
+
         return bestand(
             eintraege=wallets,
             lade_bestand=lambda s: main.load_xpub_utxo_cache(s, state.cache_dir),
+            lade_verlauf=lade_verlauf,
+            ist_wechselgeld=ist_wechselgeld,
             on_progress=fortschritt,
             raise_if_cancelled=job.raise_if_cancelled,
         )
