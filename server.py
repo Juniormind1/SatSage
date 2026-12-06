@@ -1240,6 +1240,7 @@ from httpserver.api.tax import (  # noqa: E402
 
 
 from httpserver.api.psbt import api_psbt_auswahl, api_psbt_erzeugen, api_psbt_max  # noqa: E402
+from httpserver.api.psbt_umzug import api_tools_quanten_psbt  # noqa: E402
 from httpserver.api.tools import (  # noqa: E402
     api_address_owner,
     api_fee_suggestion,
@@ -1886,6 +1887,8 @@ class Handler(
             return 202, api_tools_quanten_bestand(state, self._body())
         if teile == ["tools", "quanten-klaeren"] and methode == "POST":
             return 202, api_tools_quanten_klaeren(state, self._body())
+        if teile == ["tools", "quanten-psbt"] and methode == "POST":
+            return 200, api_tools_quanten_psbt(state, self._body())
         if teile == ["tax"] and methode == "GET":
             return 200, api_tax(
                 state, query, accept_language, client_lang,
