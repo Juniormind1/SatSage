@@ -760,6 +760,9 @@ let quantenJobId = null;
 let quantenTimer = null;
 let quantenLogStand = { index: 0, knoten: [], texte: [] };
 let quantenListeAnzeigen = false;
+let quantenPhase = "";
+let quantenWarteschlange = "";
+let quantenKlaerWallet = "";
 
 function fuelleQuantenWallets() {
   const wahl = $("#tools-quanten-wallet");
@@ -813,9 +816,11 @@ function quantenStufenName(stufe) {
 
 function quantenKnopfStand() {
   const knopf = $("#tools-quanten");
+  const klaeren = $("#tools-quanten-klaeren");
   const abbruch = $("#tools-quanten-abbruch");
-  const laeuft = Boolean(quantenJobId);
+  const laeuft = Boolean(quantenJobId) || Boolean(quantenWarteschlange);
   if (knopf) knopf.disabled = laeuft;
+  if (klaeren) klaeren.disabled = laeuft;
   if (abbruch) abbruch.hidden = !laeuft;
   const wahl = $("#tools-quanten-wallet");
   if (wahl) wahl.disabled = laeuft;
@@ -887,16 +892,101 @@ function quantenPollStop() {
   if (quantenTimer) clearInterval(quantenTimer);
   quantenTimer = null;
   quantenJobId = null;
+  quantenWarteschlange = "";
   quantenKnopfStand();
 }
 
+function quantenWalletWahl() {
+  const wahl = $("#tools-quanten-wallet");
+  return (wahl && wahl.value) || "*";
+}
+
+async function folgeQuantenWarteschlange() {
+  if (quantenPhase === "abbruch") {
+    quantenPollStop();
+    return;
+  }
+  let nav;
+  try {
+    nav = await api("/jobs?recent_s=3");
+  } catch (fehler) {
+    quantenStatus((fehler && fehler.message) || t("common.netError"));
+    return;
+  }
+  if (quantenPhase === "abbruch") {
+    quantenPollStop();
+    return;
+  }
+  const pipe = (nav && nav.scan_pipeline) || {};
+  const aktuell = pipe.current || null;
+  const wartet = (pipe.queued || []).some((eintrag) => (
+    eintrag.queue_id === quantenWarteschlange
+  ));
+  const unserVerlauf = Boolean(
+    aktuell
+    && aktuell.kind === "verlauf"
+    && (!quantenKlaerWallet || aktuell.wallet_id === quantenKlaerWallet)
+  );
+  if (unserVerlauf && aktuell.job_id) {
+    quantenWarteschlange = "";
+    quantenPhase = "verlauf";
+    bindeQuantenJob(aktuell.job_id);
+    return;
+  }
+  if (wartet) {
+    quantenStatus(t("tools.quantumClarifyRunning"));
+    return;
+  }
+  quantenPhase = "";
+  quantenPollStop();
+  starteQuantenBestand();
+}
+
 async function pruefeQuantenJob() {
+  if (quantenWarteschlange) {
+    await folgeQuantenWarteschlange();
+    return;
+  }
   if (!quantenJobId) return;
   try {
     const job = await api("/jobs/" + quantenJobId);
     nimmLogZeilen(job, quantenLogStand);
     if (job.running) {
-      quantenStatus(job.message || t("tools.quantumRunning"));
+      if (quantenPhase === "klaeren" && job.result) {
+        zeichneQuantenListe(job.result);
+      }
+      quantenStatus(
+        job.message
+        || (quantenPhase === "klaeren" || quantenPhase === "verlauf"
+          ? t("tools.quantumClarifyRunning")
+          : t("tools.quantumRunning")),
+      );
+      return;
+    }
+    if (quantenPhase === "klaeren") {
+      const daten = job.result || null;
+      quantenPhase = "";
+      quantenPollStop();
+      if (job.status === "done" && daten) zeichneQuantenErgebnis(daten);
+      else if (job.status !== "cancelled") {
+        quantenStatus(job.error || job.message || t("common.netError"));
+      }
+      return;
+    }
+    if (quantenPhase === "abbruch") {
+      quantenPollStop();
+      return;
+    }
+    if (quantenPhase === "verlauf") {
+      const fertig = job.status === "done";
+      const fehlertext = job.error || job.message || t("common.netError");
+      quantenPhase = "";
+      quantenPollStop();
+      if (fertig) starteQuantenBestand();
+      else {
+        quantenStatus(fehlertext);
+        zeichneQuantenListe(null);
+      }
       return;
     }
     const daten = job.result || null;
@@ -924,16 +1014,44 @@ function bindeQuantenJob(id) {
   pruefeQuantenJob();
 }
 
+async function starteQuantenKlaeren() {
+  const knopf = $("#tools-quanten-klaeren");
+  if (!knopf || knopf.disabled) return;
+  if (typeof electrumSpurBlockiert === "function" && electrumSpurBlockiert()) return;
+  const walletId = quantenWalletWahl();
+  quantenKlaerWallet = walletId === "*" ? "" : walletId;
+  quantenListeAnzeigen = true;
+  quantenStatus(t("tools.quantumClarifyRunning"));
+  knopf.disabled = true;
+  try {
+    const job = await api("/tools/quanten-klaeren", {
+      methode: "POST",
+      daten: { wallet_id: walletId },
+    });
+    if (!job || !job.id) {
+      quantenStatus(t("common.netError"));
+      quantenKnopfStand();
+      return;
+    }
+    quantenPhase = "klaeren";
+    bindeQuantenJob(job.id);
+  } catch (fehler) {
+    quantenStatus((fehler && fehler.message) || t("common.netError"));
+    quantenPhase = "";
+    quantenPollStop();
+  }
+}
+
 async function starteQuantenBestand() {
   const knopf = $("#tools-quanten");
   if (!knopf || knopf.disabled) return;
+  quantenPhase = "";
   quantenListeAnzeigen = true;
   zeichneQuantenListe(null);
   quantenStatus(t("tools.quantumRunning"));
   knopf.disabled = true;
   try {
-    const wahl = $("#tools-quanten-wallet");
-    const walletId = (wahl && wahl.value) || "*";
+    const walletId = quantenWalletWahl();
     const job = await api("/tools/quanten-bestand", {
       methode: "POST",
       daten: { wallet_id: walletId },
@@ -951,10 +1069,13 @@ async function starteQuantenBestand() {
 }
 
 async function brichQuantenBestandAb() {
-  if (!quantenJobId) return;
+  const id = quantenJobId || quantenWarteschlange;
+  if (!id) return;
+  quantenPhase = "abbruch";
   try {
-    await api("/jobs/" + quantenJobId, { methode: "DELETE" });
+    await api("/jobs/" + id, { methode: "DELETE" });
   } catch (_) { /* Poll zeigt den Stand */ }
+  quantenPollStop();
 }
 
 function merkeLaufendenQuantenBestand() {
@@ -1004,12 +1125,17 @@ async function pruefeQuantenAdresseEinzeln() {
 
 function bindeQuanten() {
   const knopf = $("#tools-quanten");
+  const klaeren = $("#tools-quanten-klaeren");
   const einzeln = $("#tools-quanten-einzel");
   const feld = $("#tools-quanten-adresse");
   const abbruch = $("#tools-quanten-abbruch");
   if (knopf && !knopf.dataset.gebunden) {
     knopf.dataset.gebunden = "1";
     knopf.addEventListener("click", starteQuantenBestand);
+  }
+  if (klaeren && !klaeren.dataset.gebunden) {
+    klaeren.dataset.gebunden = "1";
+    klaeren.addEventListener("click", starteQuantenKlaeren);
   }
   if (abbruch && !abbruch.dataset.gebunden) {
     abbruch.dataset.gebunden = "1";

@@ -1247,6 +1247,7 @@ from httpserver.api.tools import (  # noqa: E402
     api_tools_cache_suche,
     api_tools_quanten_adresse,
     api_tools_quanten_bestand,
+    api_tools_quanten_klaeren,
     api_tools_schatzsuche,
     api_tools_tx_beteiligung,
 )
@@ -1883,6 +1884,8 @@ class Handler(
             return 200, api_tools_quanten_adresse(state, self._body())
         if teile == ["tools", "quanten-bestand"] and methode == "POST":
             return 202, api_tools_quanten_bestand(state, self._body())
+        if teile == ["tools", "quanten-klaeren"] and methode == "POST":
+            return 202, api_tools_quanten_klaeren(state, self._body())
         if teile == ["tax"] and methode == "GET":
             return 200, api_tax(
                 state, query, accept_language, client_lang,

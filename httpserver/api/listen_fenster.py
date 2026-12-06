@@ -82,6 +82,55 @@ def cache_abdruck(state: Any, *, preise: bool = False) -> str:
     return hashlib.sha256(roh.encode("utf-8")).hexdigest()
 
 
+def _verlauf_alle(state: Any, entries) -> list[dict]:
+    """Jeder Verlaufseintrag, auch noch liegender Staub."""
+    from server import main
+
+    alle: list[dict] = []
+    for entry in entries:
+        gespeichert = main.load_xpub_verlauf_cache(
+            entry.analyse_schluessel, state.cache_dir,
+        )
+        for eintrag in gespeichert or []:
+            if isinstance(eintrag, dict):
+                alle.append(eintrag)
+    return alle
+
+
+def _outpoint(eintrag: dict) -> tuple[str, int]:
+    try:
+        vout = int(eintrag.get("vout") or 0)
+    except (TypeError, ValueError):
+        vout = 0
+    return str(eintrag.get("txid") or "").lower(), vout
+
+
+def _staub_auf_bestand(bestand: list[dict], verlauf: list[dict]) -> None:
+    """Überträgt die Staub-Marke vom Verlauf auf den noch liegenden UTXO."""
+    nach = {
+        _outpoint(eintrag): eintrag
+        for eintrag in verlauf
+        if isinstance(eintrag, dict) and eintrag.get("staub")
+    }
+    if not nach:
+        return
+    for utxo in bestand:
+        if not isinstance(utxo, dict):
+            continue
+        quelle = nach.get(_outpoint(utxo))
+        if quelle is None:
+            continue
+        utxo["staub"] = True
+        utxo["staub_kampagne"] = str(quelle.get("staub_kampagne") or "")
+        utxo["staub_verknuepft"] = bool(quelle.get("staub_verknuepft"))
+        utxo["staub_gleiche"] = int(quelle.get("staub_gleiche") or 0)
+
+
+def _staub_zaehlung(verlauf: list[dict]) -> tuple[int, int]:
+    staub = [e for e in verlauf if isinstance(e, dict) and e.get("staub")]
+    return len(staub), sum(1 for e in staub if e.get("staub_verknuepft"))
+
+
 def _verlauf_roh(state: Any, entries) -> tuple[list[dict], bool]:
     """
     Ausgegebene Outputs roh aus dem Verlaufs-Cache (wie ``_verlaufs_anhang``)
@@ -252,6 +301,12 @@ def fenster_antwort(
     }
     if anhang.get("pending_spends") is not None:
         ergebnis["pending_spends"] = anhang.get("pending_spends")
+
+    staub_quelle = _verlauf_alle(state, entries) if verlauf_jetzt else []
+    _staub_auf_bestand(gesammelt, staub_quelle)
+    staub_n, staub_verknuepft = _staub_zaehlung(staub_quelle)
+    ergebnis["staub_anzahl"] = staub_n
+    ergebnis["staub_verknuepft_anzahl"] = staub_verknuepft
 
     if teil == "verlauf":
         roh = roh_verlauf

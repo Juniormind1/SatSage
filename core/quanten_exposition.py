@@ -14,9 +14,12 @@ Ein früherer Spend derselben P2PKH- oder P2WPKH-Adresse stuft den heutigen
 UTXO auf ``schon_veroeffentlicht``. P2SH und P2WSH bleiben ``beim_ausgeben``:
 der Spend legt ein Skript offen, nicht zwingend einen einzelnen Pubkey.
 
-Fehlt der Verlauf oder reicht er nicht, werden unbelegte P2PKH- und
-P2WPKH-UTXOs dieses Wallets ``nicht_geprueft``. Ein belegter früherer Spend
-bleibt ``schon_veroeffentlicht``, Taproot und P2PK bleiben ``offen``.
+Fehlt die Verlaufsdatei, werden unbelegte P2PKH- und P2WPKH-UTXOs dieses
+Wallets ``nicht_geprueft``. Sonst gilt das nur für den Ausgang, dessen
+Adresse noch nicht abgefragt wurde oder der im Verlauf fehlt. Ein
+abgebrochener Lauf färbt nur die noch nicht abgefragten Adressen gelb.
+Ein belegter früherer Spend bleibt ``schon_veroeffentlicht``, Taproot und
+P2PK bleiben ``offen``.
 
 Nichts hier heilt eine Adresse. Die Einordnung ist eine Auskunft, keine
 Handlungsanweisung, und sie ersetzt keinen Audit. Adressen jenseits der
@@ -136,62 +139,50 @@ def adressen_mit_frueherem_spend(
     return treffer
 
 
-def historie_luecke(
-    utxos: list[dict],
-    verlauf: dict | None,
-    ist_wechselgeld: Callable[[str], bool] | None = None,
-) -> bool:
-    """
-    Reicht der vorhandene Verlauf nicht für die milden Stufen?
+def _verlauf_meta(verlauf: dict) -> dict:
+    meta = verlauf.get("meta")
+    return meta if isinstance(meta, dict) else {}
 
-    Keine Datei, abgebrochener Lauf, heutiger UTXO nicht im Verlauf, Adresse
-    nicht in der abgefragten Liste (auch das alte Format ohne diesen Stand)
-    oder belegte Change-Kette ohne jeden Spend. Ein Wallet ohne UTXO hat
-    keine Lücke.
+
+def _adressmenge(meta: dict, feld: str) -> set[str]:
+    return {
+        str(adresse).strip()
+        for adresse in (meta.get(feld) or [])
+        if str(adresse or "").strip()
+    }
+
+
+def vertrauens_adressen(meta: dict) -> set[str]:
+    """Adressen, deren Verlaufsabfrage für die Karte zählt.
+
+    Ein fertiger Lauf vertraut der geplanten Liste. Ein abgebrochener Lauf
+    vertraut nur den Adressen, die schon abgefragt wurden.
+    """
+    if meta.get("incomplete"):
+        return _adressmenge(meta, "scanned_addresses")
+    return _adressmenge(meta, "planned_addresses")
+
+
+def historie_luecke(utxos: list[dict], verlauf: dict | None) -> bool:
+    """
+    Gilt der Verlauf für kein UTXO dieses Wallets?
+
+    Nur ohne Datei. Ein Wallet ohne UTXO hat keine Lücke. Fehlende einzelne
+    Ausgänge entscheidet :func:`ausgang_ungeprueft`.
     """
     if not utxos:
         return False
-    if not isinstance(verlauf, dict):
+    return not isinstance(verlauf, dict)
+
+
+def ausgang_ungeprueft(
+    utxo: dict, eintraege: list[dict], vertraut: set[str],
+) -> bool:
+    """Dieser Ausgang wurde nicht abgefragt oder steht nicht im Verlauf."""
+    if _outpoint(utxo) not in {_outpoint(eintrag) for eintrag in eintraege}:
         return True
-    eintraege = [
-        eintrag for eintrag in (verlauf.get("eintraege") or [])
-        if isinstance(eintrag, dict)
-    ]
-    meta = verlauf.get("meta") if isinstance(verlauf.get("meta"), dict) else {}
-    if meta.get("incomplete"):
-        return True
-    geplant = {
-        str(adresse).strip()
-        for adresse in (meta.get("planned_addresses") or [])
-        if str(adresse or "").strip()
-    }
-    if not geplant:
-        return True
-    bekannt = {_outpoint(eintrag) for eintrag in eintraege}
-    for utxo in utxos:
-        if _outpoint(utxo) not in bekannt:
-            return True
-        adresse = str(utxo.get("address") or "").strip()
-        if adresse and adresse not in geplant:
-            return True
-    if any(eintrag.get("spent") for eintrag in eintraege):
-        return False
-    if ist_wechselgeld is None:
-        return False
-    adressen = {
-        str(utxo.get("address") or "").strip() for utxo in utxos
-    }
-    adressen.update(
-        str(eintrag.get("address") or "").strip() for eintrag in eintraege
-    )
-    adressen.discard("")
-    for adresse in adressen:
-        try:
-            if ist_wechselgeld(adresse):
-                return True
-        except Exception:
-            continue
-    return False
+    adresse = str(utxo.get("address") or "").strip()
+    return bool(adresse and adresse not in vertraut)
 
 
 def stufe_mit_historie(
@@ -228,7 +219,6 @@ def bestand(
     eintraege: Iterable[Any],
     lade_bestand: Callable[[str], list[dict] | None],
     lade_verlauf: Callable[[str], dict | None] | None = None,
-    ist_wechselgeld: Callable[[str, str], bool] | None = None,
     on_progress: Callable[[str], None] | None = None,
     raise_if_cancelled: Callable[[], None] | None = None,
 ) -> dict:
@@ -236,7 +226,8 @@ def bestand(
     Zählt den offenen Bestand aller Wallets nach Expositionsstufe.
 
     Quelle sind UTXO-Cache und, wo vorhanden, der Verlauf. Kein Netzzugriff.
-    ``historie_offen`` ist wahr, sobald ein Wallet die Daumenregeln trifft.
+    ``historie_offen`` ist wahr, sobald ein Wallet keine brauchbare
+    Verlaufsdatei hat oder ein einzelner Ausgang darin fehlt.
     ``stufen`` folgt :data:`STUFEN`, ``liste`` der Stufe, dann dem Betrag.
     """
     wallets = list(eintraege or [])
@@ -274,21 +265,22 @@ def bestand(
                 verlauf = lade_verlauf(schluessel)
             except Exception:
                 verlauf = None
-        wechsel = None
-        if ist_wechselgeld is not None:
-            def wechsel(adresse: str, _schluessel: str = schluessel) -> bool:
-                return bool(ist_wechselgeld(_schluessel, adresse))
         verlauf_eintraege = []
+        geplant: set[str] = set()
         if isinstance(verlauf, dict):
             verlauf_eintraege = [
                 zeile for zeile in (verlauf.get("eintraege") or [])
                 if isinstance(zeile, dict)
             ]
-        luecke = historie_luecke(roh, verlauf, wechsel)
-        if luecke:
+            geplant = vertrauens_adressen(_verlauf_meta(verlauf))
+        datei_luecke = historie_luecke(roh, verlauf)
+        if datei_luecke:
             historie_offen = True
         frueher = adressen_mit_frueherem_spend(roh, verlauf_eintraege)
         for utxo in roh:
+            luecke = datei_luecke or ausgang_ungeprueft(
+                utxo, verlauf_eintraege, geplant,
+            )
             sats = int(utxo.get("value") or 0)
             adresse = str(utxo.get("address") or "")
             typ, skript_stufe = _typ_und_stufe(adresse)
@@ -296,6 +288,8 @@ def bestand(
                 typ, skript_stufe, adresse.strip(),
                 frueher_ausgegeben=frueher, luecke=luecke,
             )
+            if stufe == STUFE_NICHT_GEPRUEFT:
+                historie_offen = True
             summen[stufe]["anzahl"] += 1
             summen[stufe]["sats"] += sats
             if stufe == STUFE_OFFEN:
@@ -331,3 +325,95 @@ def bestand(
         "liste": liste[:LISTE_DECKEL],
         "weitere": weitere,
     }
+
+
+def _verlauf_teile(
+    utxos: list[dict], verlauf: dict | None,
+) -> tuple[list[dict], set[str], bool]:
+    eintraege: list[dict] = []
+    vertraut: set[str] = set()
+    if isinstance(verlauf, dict):
+        eintraege = [
+            zeile for zeile in (verlauf.get("eintraege") or [])
+            if isinstance(zeile, dict)
+        ]
+        vertraut = vertrauens_adressen(_verlauf_meta(verlauf))
+    return eintraege, vertraut, historie_luecke(utxos, verlauf)
+
+
+def gelbe_adressen(utxos: list[dict] | None, verlauf: dict | None) -> list[str]:
+    """Adressen der Ausgänge, die noch „nicht geprüft“ sind. Reihenfolge stabil."""
+    roh = _offene_utxos(utxos)
+    eintraege, vertraut, datei_luecke = _verlauf_teile(roh, verlauf)
+    frueher = adressen_mit_frueherem_spend(roh, eintraege)
+    gesehen: list[str] = []
+    for utxo in roh:
+        luecke = datei_luecke or ausgang_ungeprueft(utxo, eintraege, vertraut)
+        adresse = str(utxo.get("address") or "").strip()
+        typ, skript_stufe = _typ_und_stufe(adresse)
+        stufe = stufe_mit_historie(
+            typ, skript_stufe, adresse,
+            frueher_ausgegeben=frueher, luecke=luecke,
+        )
+        if stufe == STUFE_NICHT_GEPRUEFT and adresse and adresse not in gesehen:
+            gesehen.append(adresse)
+    return gesehen
+
+
+def schreibe_geklaerte_adresse(
+    xpub: str,
+    adresse: str,
+    neu: list[dict],
+    cache_dir,
+) -> None:
+    """Mischt die Historie einer Adresse in den Verlauf, ohne andere zu verwerfen.
+
+    Ein fertiger Verlauf nimmt die Adresse in die geplante Liste auf.
+    Ein abgebrochener Lauf merkt sie nur als schon abgefragt.
+    """
+    from pathlib import Path
+
+    from core.wallet_sync_engine import _markiere_staub
+    from core.xpub_cache import (
+        _merge_verlauf_eintraege,
+        load_xpub_verlauf_cache,
+        load_xpub_verlauf_scan_meta,
+        save_xpub_verlauf_cache,
+    )
+
+    ziel = str(adresse or "").strip()
+    if not ziel:
+        return
+    frisch: list[dict] = []
+    for eintrag in neu or []:
+        if not isinstance(eintrag, dict):
+            continue
+        zeile = dict(eintrag)
+        zeile["address"] = ziel
+        frisch.append(zeile)
+    wurzel = Path(cache_dir)
+    alt = load_xpub_verlauf_cache(xpub, wurzel) or []
+    meta = load_xpub_verlauf_scan_meta(xpub, wurzel)
+    eintraege = _merge_verlauf_eintraege(alt, frisch)
+    _markiere_staub(eintraege)
+    if meta.get("incomplete"):
+        gescannt = set(meta.get("scanned_addresses") or [])
+        gescannt.add(ziel)
+        save_xpub_verlauf_cache(
+            xpub,
+            eintraege,
+            wurzel,
+            scanned_addresses=sorted(gescannt),
+            incomplete=True,
+        )
+        return
+    geplant = set(meta.get("planned_addresses") or [])
+    geplant.add(ziel)
+    save_xpub_verlauf_cache(
+        xpub,
+        eintraege,
+        wurzel,
+        planned_addresses=sorted(geplant),
+        scanned_addresses=[],
+        incomplete=False,
+    )

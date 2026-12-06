@@ -115,6 +115,10 @@ def utxo_as_dict(
                 and not utxo.get("spending_pending")
             )
         ),
+        "staub": bool(utxo.get("staub")),
+        "staub_kampagne": str(utxo.get("staub_kampagne") or ""),
+        "staub_verknuepft": bool(utxo.get("staub_verknuepft")),
+        "staub_gleiche": int(utxo.get("staub_gleiche") or 0),
     }
 
     if immutable_cache_dir:

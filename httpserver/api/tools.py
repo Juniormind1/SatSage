@@ -399,35 +399,6 @@ def api_tools_schatzsuche(state: Any, payload: dict | None = None) -> dict:
     return job.as_dict()
 
 
-def _wechselgeld_adressen(schluessel: str, wallets: list, cache_dir) -> set[str]:
-    """Change-Adressen bis zum Scan-Ende, sonst bis zur halben Wallet-Tiefe."""
-    from core.derivation import derive_addresses_at_index
-
-    eintrag = next(
-        (e for e in wallets if getattr(e, "analyse_schluessel", None) == schluessel),
-        None,
-    )
-    ende = 0
-    try:
-        from server import main
-
-        roh = main.load_xpub_cache_entry(schluessel, cache_dir) or {}
-        ende = int(roh.get("scan_end_index") or 0)
-    except Exception:
-        ende = 0
-    haelfte = 1
-    if eintrag is not None:
-        haelfte = max(1, int(getattr(eintrag, "max_addresses", 0) or 0) // 2)
-    tiefe = min(10_000, max(ende, haelfte, 1))
-    menge: set[str] = set()
-    for index in range(tiefe):
-        try:
-            menge.update(derive_addresses_at_index(schluessel, 1, index))
-        except Exception:
-            break
-    return menge
-
-
 def api_tools_quanten_adresse(state: Any, payload: dict | None) -> dict:
     """
     Quanten-Exposition einer einzelnen Adresse: Skript-Typ und Stufe.
@@ -482,15 +453,6 @@ def api_tools_quanten_bestand(state: Any, payload: dict | None = None) -> dict:
         def fortschritt(text: str) -> None:
             job.progress(text, log=True)
 
-        wechsel_cache: dict[str, set[str]] = {}
-
-        def ist_wechselgeld(schluessel: str, adresse: str) -> bool:
-            if schluessel not in wechsel_cache:
-                wechsel_cache[schluessel] = _wechselgeld_adressen(
-                    schluessel, wallets, state.cache_dir,
-                )
-            return adresse in wechsel_cache[schluessel]
-
         def lade_verlauf(schluessel: str) -> dict | None:
             eintraege = main.load_xpub_verlauf_cache(
                 schluessel, state.cache_dir,
@@ -508,7 +470,6 @@ def api_tools_quanten_bestand(state: Any, payload: dict | None = None) -> dict:
             eintraege=wallets,
             lade_bestand=lambda s: main.load_xpub_utxo_cache(s, state.cache_dir),
             lade_verlauf=lade_verlauf,
-            ist_wechselgeld=ist_wechselgeld,
             on_progress=fortschritt,
             raise_if_cancelled=job.raise_if_cancelled,
         )
@@ -518,5 +479,172 @@ def api_tools_quanten_bestand(state: Any, payload: dict | None = None) -> dict:
         f"Quanten-Exposition · {label}",
         lauf,
         meta={"art": "quanten_bestand", "wallet_id": ziel or "*"},
+    )
+    return job.as_dict()
+
+
+def _quanten_verlauf(state: Any, schluessel: str) -> dict | None:
+    from server import main
+
+    eintraege = main.load_xpub_verlauf_cache(schluessel, state.cache_dir)
+    if eintraege is None:
+        return None
+    return {
+        "eintraege": eintraege,
+        "meta": main.load_xpub_verlauf_scan_meta(schluessel, state.cache_dir),
+    }
+
+
+def api_tools_quanten_klaeren(state: Any, payload: dict | None = None) -> dict:
+    """
+    Klären nur die gelben Ausgänge.
+
+    Je Adresse eine Historien-Abfrage, danach sofort der neue Kartenstand in
+    ``job.result``. Grüne und rote Ausgänge und leere Indizes bleiben liegen.
+    """
+    from server import ApiError, main
+
+    from core.quanten_exposition import (
+        bestand,
+        gelbe_adressen,
+        schreibe_geklaerte_adresse,
+    )
+    from httpserver.api.trace import verlange_electrum_fuer_spur
+
+    for job in state.jobs.list():
+        if job.kind == "quanten_klaeren" and job.status == "running":
+            raise ApiError(409, "Das Klären läuft schon.")
+
+    koerper = payload or {}
+    ziel = str(koerper.get("wallet_id") or "").strip()
+    wallets = list(state.analyse_entries)
+    if ziel and ziel != "*":
+        wallets = [e for e in wallets if e.wallet_id() == ziel]
+        if not wallets:
+            raise ApiError(404, "Wallet nicht gefunden.")
+    label = (
+        wallets[0].display_name
+        if ziel and ziel != "*" and wallets
+        else "alle Wallets"
+    )
+    paare: list[tuple[Any, list[str]]] = []
+    for eintrag in wallets:
+        schluessel = eintrag.analyse_schluessel
+        adressen = gelbe_adressen(
+            main.load_xpub_utxo_cache(schluessel, state.cache_dir),
+            _quanten_verlauf(state, schluessel),
+        )
+        if adressen:
+            paare.append((eintrag, adressen))
+    if paare:
+        verlange_electrum_fuer_spur(state)
+
+    def lauf(job):
+        def fortschritt(text: str) -> None:
+            job.progress(text, log=True)
+
+        def snapshot() -> dict:
+            return bestand(
+                eintraege=wallets,
+                lade_bestand=lambda s: main.load_xpub_utxo_cache(s, state.cache_dir),
+                lade_verlauf=lambda s: _quanten_verlauf(state, s),
+                raise_if_cancelled=job.raise_if_cancelled,
+            )
+
+        if not paare:
+            fortschritt("Keine gelben Ausgänge.")
+            return snapshot()
+
+        from core.jobs import Fortschritt, herzschlag
+        import threading
+
+        stand = Fortschritt(job)
+        halt = threading.Event()
+        threading.Thread(
+            target=herzschlag, args=(stand, halt), daemon=True,
+        ).start()
+        fetchers = None
+        zaehler = {"n": 0}
+        gesamt = sum(len(adressen) for _, adressen in paare)
+        try:
+            job.result = snapshot()
+            stand.phase(f"Kläre {gesamt} Adressen mit gelben Ausgängen…")
+            args = state.args_namespace()
+            werte = state.env().values()
+            quelle, backend = main._setup_verlauf_client(args, werte)
+            job.raise_if_cancelled()
+            fetchers = main._build_blockchain_fetchers(
+                quelle,
+                backend,
+                args,
+                state.wallet_ctx,
+                immutable_cache_dir=state.immutable_cache_dir,
+            )
+            holen = fetchers.get("fetch_wallet_history")
+            if holen is None:
+                raise RuntimeError(
+                    f"Klären: Datenquelle {quelle} liefert keine Historie."
+                )
+
+            def merke(xpub: str, address: str, neu: list) -> None:
+                job.raise_if_cancelled()
+                schreibe_geklaerte_adresse(
+                    xpub, address, neu or [], state.cache_dir,
+                )
+                zaehler["n"] += 1
+                job.result = snapshot()
+                stand.phase(f"{zaehler['n']} von {gesamt} Adressen geklärt.")
+
+            for eintrag, adressen in paare:
+                job.raise_if_cancelled()
+                xpub = eintrag.analyse_schluessel
+
+                def on_done(address: str, neu: list, _xpub: str = xpub) -> None:
+                    merke(_xpub, address, neu)
+
+                def on_progress(text: str, *, sofort: bool = False) -> None:
+                    job.raise_if_cancelled()
+                    if sofort:
+                        stand.phase(text)
+                    else:
+                        stand.tick(text)
+
+                try:
+                    holen(
+                        adressen,
+                        on_progress=on_progress,
+                        on_address_done=on_done,
+                    )
+                except TypeError:
+                    roh = holen(adressen) or []
+                    nach_adresse: dict[str, list] = {adresse: [] for adresse in adressen}
+                    for zeile in roh:
+                        if not isinstance(zeile, dict):
+                            continue
+                        adresse = str(zeile.get("address") or "").strip()
+                        if adresse in nach_adresse:
+                            nach_adresse[adresse].append(zeile)
+                    for adresse in adressen:
+                        merke(xpub, adresse, nach_adresse.get(adresse) or [])
+            ergebnis = snapshot()
+            stand.phase(
+                f"{zaehler['n']} von {gesamt} Adressen geklärt."
+            )
+            return ergebnis
+        finally:
+            schliessen = fetchers.get("close") if isinstance(fetchers, dict) else None
+            if schliessen is not None:
+                try:
+                    schliessen()
+                except Exception:
+                    pass
+            halt.set()
+            stand.close()
+
+    job = state.jobs.start(
+        "quanten_klaeren",
+        f"Quanten klären · {label}",
+        lauf,
+        meta={"art": "quanten_klaeren", "wallet_id": ziel or "*"},
     )
     return job.as_dict()

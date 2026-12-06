@@ -328,6 +328,12 @@ def ermittle_first_seen(
     return ergebnis
 
 
+def _markiere_staub(eintraege: list[dict]) -> None:
+    from core.staub_angriff import markiere_staub
+
+    markiere_staub(eintraege)
+
+
 def resolve_wallet_verlauf(
     xpubs: list[str],
     fetch_wallet_history,
@@ -370,6 +376,7 @@ def resolve_wallet_verlauf(
 
         def on_address_done(address: str, neu: list[dict], *, _xpub=xpub) -> None:
             stand["eintraege"] = _merge_verlauf_eintraege(stand["eintraege"], neu)
+            _markiere_staub(stand["eintraege"])
             stand["scanned"].add(address)
             save_xpub_verlauf_cache(
                 _xpub,
@@ -393,6 +400,7 @@ def resolve_wallet_verlauf(
                 # Älterer Fetcher ohne Resume-Argumente.
                 roh = fetch_wallet_history(adressen)
                 stand["eintraege"] = _merge_verlauf_eintraege(bisher, roh or [])
+                _markiere_staub(stand["eintraege"])
                 stand["scanned"] = set(geplant)
         except BaseException as exc:
             # Timeout/Abbruch: Zwischenstand aus on_address_done bleibt,
@@ -408,6 +416,7 @@ def resolve_wallet_verlauf(
             and (not is_list_abort_requested())
             and set(geplant) <= stand["scanned"]
         )
+        _markiere_staub(stand["eintraege"])
         save_xpub_verlauf_cache(
             xpub,
             stand["eintraege"],

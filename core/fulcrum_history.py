@@ -797,6 +797,25 @@ def _fremde_outputs(tx: dict) -> list[dict]:
     return ziele
 
 
+def _empfang_spur(tx: dict, wert: int) -> dict:
+    """Anzahl gleicher Ausgänge, Mitteilungssignatur, Eingangs-Outpoints."""
+    from core.staub_angriff import empfang_spur
+
+    return empfang_spur(
+        tx,
+        wert,
+        wert_von=_vout_value_sats,
+        adressen_von=_vout_addresses,
+        coinjoin=_tx_ist_coinjoin(tx),
+    )
+
+
+def _tx_eingaenge(tx: dict) -> list[list]:
+    from core.staub_angriff import _eingaenge
+
+    return _eingaenge(tx)
+
+
 def _vout_value_sats(vout: dict) -> int:
     value = vout.get("value", 0)
     if isinstance(value, float):
@@ -851,9 +870,11 @@ def _walk_address_history(
         for vout_idx, vout in enumerate(tx.get("vout", [])):
             if not _vout_matches_address(vout, address):
                 continue
+            wert = _vout_value_sats(vout)
             received[(txid_key, vout_idx)] = {
-                "value": _vout_value_sats(vout),
+                "value": wert,
                 "height": height,
+                "spur": _empfang_spur(tx, wert),
             }
 
         for vin in tx.get("vin", []):
@@ -871,6 +892,7 @@ def _walk_address_history(
                     # Diese Tx gibt aus. CoinJoin: eine Börsenadresse darin
                     # ist nicht das eigene Ziel.
                     "coinjoin": _tx_ist_coinjoin(tx),
+                    "eingaenge": _tx_eingaenge(tx),
                 }
 
     return received, spent_by
@@ -936,12 +958,20 @@ def fetch_address_history_fulcrum(
             "spent": abgang is not None,
             "spent_txid": abgang["txid"] if abgang else None,
         }
+        spur = info.get("spur") or {}
+        if spur:
+            eintrag["staub_gleiche"] = int(spur.get("gleiche") or 0)
+            eintrag["staub_signatur"] = str(spur.get("signatur") or "")
+            eintrag["staub_coinjoin"] = bool(spur.get("coinjoin"))
+            eintrag["staub_eingaenge"] = list(spur.get("eingaenge") or [])
         if abgang:
             # Zieladressen der Ausgabetransaktion — ohne erneuten Tx-Abruf
             # beschriftbar („davon … an Kraken“). CoinJoin: Adresse ist nicht
             # das eigene Ziel, nur eine Report-TxID darf dann benennen.
             eintrag["spent_outputs"] = list(abgang.get("outputs") or [])
             eintrag["spent_coinjoin"] = bool(abgang.get("coinjoin"))
+            if abgang.get("eingaenge"):
+                eintrag["spent_eingaenge"] = list(abgang["eingaenge"])
         if abgang and abgang["height"] > 0:
             eintrag["spent_height"] = abgang["height"]
             abgangszeit = _block_time_for_height(client, abgang["height"])
