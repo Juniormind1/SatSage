@@ -8,22 +8,32 @@ zusammen mit einer anderen eigenen Adresse ausgegeben wurde.
 """
 from __future__ import annotations
 
+import json
 from typing import Callable
 
-SCHWELLE = 20
-KAMPAGNE_547 = "547-welle"
+from core.paths import resource_dir
 
-#: Mitteilungsausgänge der 547-Sat-Welle. Die Absenderadresse wechselt
-#: bei jeder Transaktion und steht deshalb nicht hier.
-SIGNATUR_547 = frozenset({
-    "1Lets1xxxx1use1xxxxxxxxxxxy2EaMkJ",
-    "1fuLL1xxxx1power1xxxxxxxxxxzatvCK",
-    "1of1xxxxx1anonymity1xxxxxxxz9JzFN",
-    "1See1xxxx1memo1xxxxxxxxxxxxxBuhPF",
-    "1dot1xxxxx1sv1xxxxxxxxxxxxxwYqEEt",
-    "1topic1xxx1hmwyda1xxxxxxxxxvo8wMn",
-    "1xxxxxxxxxxxxxxxxxxxxxxxxxy1kmdGr",
-})
+SCHWELLE = 20
+
+_DATEI = resource_dir() / "data" / "staub_angreifer.json"
+
+
+def _lade_signatur(pfad=_DATEI) -> tuple[str, frozenset[str]]:
+    """Mitteilungsadressen aus der Datendatei. Die Absenderadresse wechselt."""
+    try:
+        daten = json.loads(pfad.read_text(encoding="utf-8"))
+    except OSError as exc:
+        raise RuntimeError(f"Staub-Angreifer-Datei fehlt: {pfad}") from exc
+    adressen = daten.get("adressen")
+    if not isinstance(adressen, list) or not adressen:
+        raise RuntimeError(f"Staub-Angreifer-Datei ohne Adressen: {pfad}")
+    kampagne = str(daten.get("kampagne") or "").strip()
+    if not kampagne:
+        raise RuntimeError(f"Staub-Angreifer-Datei ohne Kampagne: {pfad}")
+    return kampagne, frozenset(str(a) for a in adressen if a)
+
+
+KAMPAGNE_547, SIGNATUR_547 = _lade_signatur()
 
 
 def kampagne_fuer(adressen: set[str]) -> str:
