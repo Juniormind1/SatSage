@@ -1466,7 +1466,6 @@
   "wallet.metaDust": "{n} dust",
   "wallet.metaDustLinked": "{n} linked",
   "wallet.dustPill": "Dust",
-  "wallet.dustPillCampaign": "Dust · 547 wave",
   "wallet.dustPillLinked": "Dust linked",
   "wallet.dustPillTitle": "The same amount appears {n} times in a transaction with no input of this wallet.",
   "wallet.dustPillLinkedTitle": "This dust was spent together with another address of this wallet.",

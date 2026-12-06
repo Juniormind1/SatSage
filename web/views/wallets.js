@@ -3691,9 +3691,7 @@ function staubPille(utxo) {
   const verknuepft = Boolean(utxo.staub_verknuepft);
   const text = verknuepft
     ? t("wallet.dustPillLinked")
-    : (utxo.staub_kampagne === "547-welle"
-      ? t("wallet.dustPillCampaign")
-      : t("wallet.dustPill"));
+    : t("wallet.dustPill");
   const marke = pille(verknuepft ? "krit" : "warn", text);
   marke.title = verknuepft
     ? t("wallet.dustPillLinkedTitle")
@@ -3739,7 +3737,6 @@ function kopfFilterLabelText(utxoOderGruppe) {
   const teile = [];
   if (utxoOderGruppe.staub) {
     teile.push("Staub");
-    if (utxoOderGruppe.staub_kampagne) teile.push(String(utxoOderGruppe.staub_kampagne));
     if (utxoOderGruppe.staub_verknuepft) teile.push("verknüpft");
   }
   const mix = utxoOderGruppe.mix_arten

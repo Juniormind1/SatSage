@@ -24,8 +24,6 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 FIXTURE_DIR = (REPO_ROOT / "tests" / "fixtures" / "boerse").resolve()
 SPEC_DIR = (REPO_ROOT / "doc" / "boerse").resolve()
 PARSER_DIR = (REPO_ROOT / "core" / "boerse").resolve()
-# öffentlich bekannte Staub-Angreifer, kein User-Bezug
-STAUB_ANGREIFER_DATEI = (REPO_ROOT / "data" / "staub_angreifer.json").resolve()
 
 # SHA-256 der bekannten öffentlichen Testvektoren (BIP-84 u. a. aus
 # tests/fixtures.py) sowie fest im Repo stehender Descriptor-Schlüssel.
@@ -129,14 +127,6 @@ def _ist_unter(pfad: Path, wurzel: Path) -> bool:
         pfad.resolve().relative_to(wurzel)
         return True
     except ValueError:
-        return False
-
-
-def _ist_staub_angreifer_datei(pfad: Path) -> bool:
-    """Pfadgenaue Freigabe nur für data/staub_angreifer.json."""
-    try:
-        return pfad.resolve() == STAUB_ANGREIFER_DATEI
-    except OSError:
         return False
 
 
@@ -330,15 +320,14 @@ def pruefe_text(text: str, pfad: Path) -> list[Fund]:
             if _email_erlaubt(mail):
                 continue
             add("email", nr, zeile, mail)
-        if not _ist_staub_angreifer_datei(pfad):
-            for m in RE_BECH32.finditer(zeile):
-                addr = m.group(0)
-                if _bech32_ok(addr) and not _erlaubt(addr):
-                    add("mainnet-adresse", nr, zeile, addr)
-            for m in RE_BASE58_ADDR.finditer(zeile):
-                addr = m.group(0)
-                if _base58_check_ok(addr) and not _erlaubt(addr):
-                    add("mainnet-adresse", nr, zeile, addr)
+        for m in RE_BECH32.finditer(zeile):
+            addr = m.group(0)
+            if _bech32_ok(addr) and not _erlaubt(addr):
+                add("mainnet-adresse", nr, zeile, addr)
+        for m in RE_BASE58_ADDR.finditer(zeile):
+            addr = m.group(0)
+            if _base58_check_ok(addr) and not _erlaubt(addr):
+                add("mainnet-adresse", nr, zeile, addr)
 
     if RE_COINBASE_PRAEAMBEL.search(text) and not fixture and not spec:
         nr = 1

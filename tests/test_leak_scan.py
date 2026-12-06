@@ -137,15 +137,6 @@ class LeakScanTest(unittest.TestCase):
         self.assertFalse([f for f in funde if f.regel == "mainnet-adresse"], funde)
         self.assertTrue(_bech32_ok(BIP84_RECEIVE_0))
 
-    def test_staub_angreifer_datei_ist_freigegeben(self):
-        pfad = ROOT / "data" / "staub_angreifer.json"
-        text = pfad.read_text(encoding="utf-8")
-        funde = pruefe_text(text, pfad)
-        self.assertFalse([f for f in funde if f.regel == "mainnet-adresse"], funde)
-        andere = Path("/tmp/nicht-staub-angreifer.json")
-        funde = pruefe_text(text, andere)
-        self.assertTrue(any(f.regel == "mainnet-adresse" for f in funde), funde)
-
     def test_tracked_repo_ist_leer(self):
         self.assertEqual(main(["--tracked"]), 0)
 

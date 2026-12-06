@@ -2,45 +2,14 @@
 
 Ein Empfang ist Staub, wenn derselbe Betrag in der Empfangstransaktion
 mindestens zwanzigmal vorkommt, kein Eingang dem Wallet gehört und die
-Transaktion kein CoinJoin ist. Eine bekannte Mitteilungsadresse setzt
-dann nur den Kampagnennamen. Verknüpft ist der Staub, wenn er später
+Transaktion kein CoinJoin ist. Verknüpft ist der Staub, wenn er später
 zusammen mit einer anderen eigenen Adresse ausgegeben wurde.
 """
 from __future__ import annotations
 
-import json
 from typing import Callable
 
-from core.paths import resource_dir
-
 SCHWELLE = 20
-
-_DATEI = resource_dir() / "data" / "staub_angreifer.json"
-
-
-def _lade_signatur(pfad=_DATEI) -> tuple[str, frozenset[str]]:
-    """Mitteilungsadressen aus der Datendatei. Die Absenderadresse wechselt."""
-    try:
-        daten = json.loads(pfad.read_text(encoding="utf-8"))
-    except OSError as exc:
-        raise RuntimeError(f"Staub-Angreifer-Datei fehlt: {pfad}") from exc
-    adressen = daten.get("adressen")
-    if not isinstance(adressen, list) or not adressen:
-        raise RuntimeError(f"Staub-Angreifer-Datei ohne Adressen: {pfad}")
-    kampagne = str(daten.get("kampagne") or "").strip()
-    if not kampagne:
-        raise RuntimeError(f"Staub-Angreifer-Datei ohne Kampagne: {pfad}")
-    return kampagne, frozenset(str(a) for a in adressen if a)
-
-
-KAMPAGNE_547, SIGNATUR_547 = _lade_signatur()
-
-
-def kampagne_fuer(adressen: set[str]) -> str:
-    """Kampagnenname, wenn eine Mitteilungsadresse mitbezahlt wurde."""
-    if adressen & SIGNATUR_547:
-        return KAMPAGNE_547
-    return ""
 
 
 def empfang_spur(
@@ -48,7 +17,7 @@ def empfang_spur(
     wert: int,
     *,
     wert_von: Callable[[dict], int],
-    adressen_von: Callable[[dict], list[str]],
+    adressen_von: Callable[[dict], list[str]],  # bleibt in der Signatur, wird nicht mehr gelesen
     coinjoin: bool,
 ) -> dict:
     """
@@ -58,7 +27,6 @@ def empfang_spur(
     entscheidet erst :func:`markiere_staub`, wenn alle Empfänge beisammen sind.
     """
     gleiche = 0
-    gesehen: set[str] = set()
     for vout in tx.get("vout") or []:
         if not isinstance(vout, dict):
             continue
@@ -68,12 +36,9 @@ def empfang_spur(
             betrag = 0
         if betrag == wert:
             gleiche += 1
-        for adresse in adressen_von(vout) or []:
-            if adresse:
-                gesehen.add(str(adresse))
     return {
         "gleiche": gleiche,
-        "signatur": kampagne_fuer(gesehen),
+        "signatur": "",
         "coinjoin": bool(coinjoin),
         "eingaenge": _eingaenge(tx),
     }
@@ -142,9 +107,7 @@ def markiere_staub(eintraege: list[dict]) -> None:
             and bool(str(eintrag.get("address") or "").strip())
         )
         eintrag["staub"] = staub
-        eintrag["staub_kampagne"] = (
-            str(eintrag.get("staub_signatur") or "") if staub else ""
-        )
+        eintrag["staub_kampagne"] = ""
         eintrag["staub_verknuepft"] = False
         if not staub or not eintrag.get("spent"):
             continue

@@ -1,16 +1,9 @@
-"""Staub-Angriff: Form der Empfangstransaktion, Kampagne, Verknüpfung."""
+"""Staub-Angriff: Form der Empfangstransaktion und Verknüpfung."""
 from __future__ import annotations
 
 import unittest
 
-from core.staub_angriff import (
-    KAMPAGNE_547,
-    SIGNATUR_547,
-    empfang_spur,
-    markiere_staub,
-)
-
-MEMO = next(iter(SIGNATUR_547))
+from core.staub_angriff import empfang_spur, markiere_staub
 
 
 def _tx(werte: list[int], *, adressen=None, eingang=("aa", 0), coinjoin=False) -> dict:
@@ -34,30 +27,29 @@ def _adressen(vout: dict) -> list[str]:
 
 
 class TestSpur(unittest.TestCase):
-    def test_zwanzig_gleiche_und_signatur(self):
+    def test_zwanzig_gleiche(self):
         werte = [547] * 20
-        adressen = [MEMO] + [f"a{i}" for i in range(19)]
         spur = empfang_spur(
-            _tx(werte, adressen=adressen),
+            _tx(werte),
             547,
             wert_von=_wert,
             adressen_von=_adressen,
             coinjoin=False,
         )
         self.assertEqual(spur["gleiche"], 20)
-        self.assertEqual(spur["signatur"], KAMPAGNE_547)
+        self.assertEqual(spur["signatur"], "")
         self.assertEqual(spur["eingaenge"], [["aa", 0]])
 
-    def test_signatur_ohne_zwang(self):
+    def test_ein_gleicher_zaehlt_eins(self):
         spur = empfang_spur(
-            _tx([547, 1000], adressen=[MEMO, "sonst"]),
+            _tx([547, 1000], adressen=["a", "sonst"]),
             547,
             wert_von=_wert,
             adressen_von=_adressen,
             coinjoin=False,
         )
         self.assertEqual(spur["gleiche"], 1)
-        self.assertEqual(spur["signatur"], KAMPAGNE_547)
+        self.assertEqual(spur["signatur"], "")
 
 
 class TestMarkierung(unittest.TestCase):
@@ -68,7 +60,7 @@ class TestMarkierung(unittest.TestCase):
             "address": "bc1qmein",
             "value": 547,
             "staub_gleiche": 20,
-            "staub_signatur": KAMPAGNE_547,
+            "staub_signatur": "",
             "staub_coinjoin": False,
             "staub_eingaenge": [["fremd", 1]],
             "spent": False,
@@ -80,7 +72,7 @@ class TestMarkierung(unittest.TestCase):
         zeilen = [self._empfang()]
         markiere_staub(zeilen)
         self.assertTrue(zeilen[0]["staub"])
-        self.assertEqual(zeilen[0]["staub_kampagne"], KAMPAGNE_547)
+        self.assertEqual(zeilen[0]["staub_kampagne"], "")
         self.assertFalse(zeilen[0]["staub_verknuepft"])
 
     def test_zu_wenige_oder_eigener_eingang_oder_coinjoin(self):
@@ -98,7 +90,7 @@ class TestMarkierung(unittest.TestCase):
         markiere_staub(mix)
         self.assertFalse(mix[0]["staub"])
 
-    def test_signatur_allein_reicht_nicht(self):
+    def test_wenige_gleiche_reichen_nicht(self):
         zeilen = [self._empfang(staub_gleiche=3)]
         markiere_staub(zeilen)
         self.assertFalse(zeilen[0]["staub"])
