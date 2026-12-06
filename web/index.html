@@ -686,7 +686,7 @@
           <div>
             <h1 data-i18n="tools.heading">Tools</h1>
             <p class="meta" data-i18n="tools.meta">
-              Vier getrennte Werkzeuge. Jedes startet erst auf Knopf oder Return.
+              Fünf getrennte Werkzeuge. Jedes startet erst auf Knopf oder Return.
             </p>
           </div>
         </div>
@@ -714,6 +714,57 @@
             <p id="tools-meine-ergebnis" class="tools-ergebnis" role="status"
                aria-live="polite" hidden></p>
           </div>
+        </div>
+
+        <div class="karte">
+          <div class="karte-kopf">
+            <span class="karte-titel" data-i18n="tools.quantumHeading">Quanten-Exposition: steht der Pubkey schon on-chain?</span>
+          </div>
+          <p class="meta tools-erklaerung" data-i18n="tools.quantumLead">
+            Ein Quantenrechner bricht die Signatur, sobald der Pubkey sichtbar ist.
+            P2PK und Taproot zeigen ihn ab Anlage, P2PKH, P2SH und SegWit erst in
+            dem Moment, in dem ausgegeben wird. Der Bestand kommt aus dem
+            UTXO-Cache, ohne Netzabfrage.
+          </p>
+          <div class="tools-zeile tools-schatz-zeile">
+            <select id="tools-quanten-wallet" class="tools-eingabe"
+                    data-i18n-aria-label="tools.quantumWalletAria"
+                    aria-label="Wallet für die Bestandsprüfung"></select>
+            <button type="button" id="tools-quanten" class="knopf"
+                    data-i18n="tools.quantumBestand" data-i18n-title="tools.quantumBestandTitle"
+                    title="Zählt alle offenen UTXOs aus dem Cache und ordnet sie nach Expositionsstufe.">
+              Bestand prüfen
+            </button>
+            <button type="button" id="tools-quanten-abbruch" class="knopf" hidden
+                    data-i18n="tools.cacheCancel">
+              Abbrechen
+            </button>
+            <p id="tools-quanten-status" class="meta" hidden></p>
+          </div>
+          <ul id="tools-quanten-stufen" class="tools-schatz-liste" hidden></ul>
+          <div class="tools-zeile">
+            <input type="text" id="tools-quanten-adresse" class="tools-eingabe mono"
+                   data-i18n-placeholder="tools.quantumAddressPlaceholder"
+                   data-i18n-aria-label="tools.quantumAddressAria"
+                   data-i18n-title="tools.quantumAddressFieldTitle"
+                   placeholder="Adresse einzeln prüfen"
+                   aria-label="Adresse auf Quanten-Exposition prüfen"
+                   title="Nur der Skript-Typ der Adresse: offen ab Anlage oder erst beim Ausgeben gefährdet. Keine Chain-Abfrage, kein Guthaben."
+                   autocomplete="off" spellcheck="false">
+            <button type="button" id="tools-quanten-einzel" class="knopf"
+                    data-i18n="tools.go" data-i18n-title="tools.quantumAddressTitle"
+                    title="Nur der Skript-Typ der Adresse. Keine Chain-Abfrage, kein Guthaben.">
+              Los
+            </button>
+            <p id="tools-quanten-einzel-ergebnis" class="tools-ergebnis" role="status"
+               aria-live="polite" hidden></p>
+          </div>
+          <p class="meta tools-erklaerung" data-i18n="tools.quantumGrenze">
+            Grenze: Wiederverwendete Adressen erkennt diese Einordnung nicht. Wer eine
+            P2PKH-Adresse zweimal benutzt hat, hat den Pubkey bereits beim ersten
+            Ausgeben veröffentlicht. P2PK-Ausgaben ohne Adresse im Cache bleiben
+            „unklar“ statt geraten.
+          </p>
         </div>
 
         <div class="karte">

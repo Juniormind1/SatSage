@@ -397,3 +397,73 @@ def api_tools_schatzsuche(state: Any, payload: dict | None = None) -> dict:
         meta={"art": "schatzsuche", "wallet_id": ziel or "*"},
     )
     return job.as_dict()
+
+
+def api_tools_quanten_adresse(state: Any, payload: dict | None) -> dict:
+    """
+    Quanten-Exposition einer einzelnen Adresse: Skript-Typ und Stufe.
+
+    Synchron und ohne Chain-Abfrage — nur der Typ des Outputs. 409 wie beim
+    Adress-Werkzeug, solange die Wallets noch vorbereitet werden.
+    """
+    from core.quanten_exposition import pruefe_adresse
+    from server import ApiError
+
+    if not state.context_bereit():
+        raise ApiError(
+            409,
+            "Wallets werden noch vorbereitet. Einen Moment.",
+        )
+    koerper = payload or {}
+    return pruefe_adresse(str(koerper.get("address") or ""))
+
+
+def api_tools_quanten_bestand(state: Any, payload: dict | None = None) -> dict:
+    """
+    Zählt den offenen Bestand aller Wallets nach Quanten-Exposition.
+
+    Rechnet über den UTXO-Cache, nicht über das Netz. Läuft als Job, weil
+    Cache und Labels großer Wallets dauern. 409, solange ein solcher Lauf
+    schon läuft.
+    """
+    from server import ApiError
+
+    from core.quanten_exposition import bestand
+
+    for job in state.jobs.list():
+        if job.kind == "quanten_bestand" and job.status == "running":
+            raise ApiError(409, "Die Bestandsprüfung läuft schon.")
+
+    koerper = payload or {}
+    ziel = str(koerper.get("wallet_id") or "").strip()
+    wallets = list(state.analyse_entries)
+    if ziel and ziel != "*":
+        wallets = [e for e in wallets if e.wallet_id() == ziel]
+        if not wallets:
+            raise ApiError(404, "Wallet nicht gefunden.")
+    label = (
+        wallets[0].display_name
+        if ziel and ziel != "*" and wallets
+        else "alle Wallets"
+    )
+
+    def lauf(job):
+        from server import main
+
+        def fortschritt(text: str) -> None:
+            job.progress(text, log=True)
+
+        return bestand(
+            eintraege=wallets,
+            lade_bestand=lambda s: main.load_xpub_utxo_cache(s, state.cache_dir),
+            on_progress=fortschritt,
+            raise_if_cancelled=job.raise_if_cancelled,
+        )
+
+    job = state.jobs.start(
+        "quanten_bestand",
+        f"Quanten-Exposition · {label}",
+        lauf,
+        meta={"art": "quanten_bestand", "wallet_id": ziel or "*"},
+    )
+    return job.as_dict()

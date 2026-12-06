@@ -1,0 +1,242 @@
+"""Quanten-Exposition: Skript-Typ einordnen, Bestand nach Stufe zählen."""
+import unittest
+from pathlib import Path
+
+from embit import ec
+from embit.script import Script, p2pkh, p2sh, p2tr, p2wpkh, p2wsh
+
+import main
+from core.quanten_exposition import (
+    LISTE_DECKEL,
+    STUFE_BEIM_AUSGEBEN,
+    STUFE_OFFEN,
+    STUFE_UNKLAR,
+    bestand,
+    klassifiziere_adresse,
+    klassifiziere_script,
+    pruefe_adresse,
+)
+from httpserver.api.tools import api_tools_quanten_adresse
+from tests.fixtures import BIP84_RECEIVE_0
+from tests.test_api import ApiTestBasis
+
+_SCHLUESSEL = ec.PrivateKey(b"\x11" * 32).get_public_key()
+
+P2PKH = p2pkh(_SCHLUESSEL).address()
+P2SH = p2sh(p2wpkh(_SCHLUESSEL)).address()
+P2WPKH = p2wpkh(_SCHLUESSEL).address()
+P2WSH = p2wsh(Script(b"\x51")).address()
+P2TR = p2tr(_SCHLUESSEL).address()
+
+
+class _Eintrag:
+    """Minimalform eines Wallet-Eintrags, wie analyse_entries ihn liefert."""
+
+    def __init__(self, name: str, schluessel: str = "xpub-test"):
+        self.display_name = name
+        self.analyse_schluessel = schluessel
+
+    def wallet_id(self) -> str:
+        return "id-" + self.display_name
+
+
+class _State:
+    def __init__(self, wallet=None):
+        self.wallet_ctx = wallet
+
+    def context_bereit(self) -> bool:
+        return True
+
+
+class TestKlassifikation(unittest.TestCase):
+
+    def test_adresstypen(self):
+        faelle = {
+            P2PKH: ("p2pkh", STUFE_BEIM_AUSGEBEN),
+            P2SH: ("p2sh", STUFE_BEIM_AUSGEBEN),
+            P2WPKH: ("p2wpkh", STUFE_BEIM_AUSGEBEN),
+            P2WSH: ("p2wsh", STUFE_BEIM_AUSGEBEN),
+            P2TR: ("p2tr", STUFE_OFFEN),
+        }
+        for adresse, erwartet in faelle.items():
+            with self.subTest(adresse=adresse):
+                self.assertEqual(klassifiziere_adresse(adresse), erwartet)
+
+    def test_p2pk_und_bare_multisig_stehen_offen(self):
+        """Beide schreiben den Pubkey direkt in den Output."""
+        pub = _SCHLUESSEL.sec()
+        p2pk_33 = bytes([0x21]) + pub + bytes([0xAC])
+        self.assertEqual(
+            klassifiziere_script(p2pk_33), ("p2pk", STUFE_OFFEN)
+        )
+        zweiter = ec.PrivateKey(b"\x22" * 32).get_public_key().sec()
+        multisig = (
+            bytes([0x51, 0x21]) + pub + bytes([0x21]) + zweiter
+            + bytes([0x52, 0xAE])
+        )
+        self.assertEqual(
+            klassifiziere_script(multisig), ("multisig", STUFE_OFFEN)
+        )
+
+    def test_unbekanntes_bleibt_unklar(self):
+        self.assertEqual(
+            klassifiziere_script(b"\x6a\x04test"), ("sonstiges", STUFE_UNKLAR)
+        )
+        self.assertEqual(
+            klassifiziere_script(b""), ("sonstiges", STUFE_UNKLAR)
+        )
+
+    def test_pruefe_adresse_ungueltig(self):
+        self.assertEqual(pruefe_adresse("keine-adresse")["status"], "ungueltig")
+        self.assertEqual(pruefe_adresse("   ")["status"], "ungueltig")
+        treffer = pruefe_adresse(P2TR)
+        self.assertEqual(treffer["status"], "ok")
+        self.assertEqual(treffer["stufe"], STUFE_OFFEN)
+        self.assertEqual(treffer["typ"], "p2tr")
+        # URI und Grossschreibung laufen durch dieselbe Bereinigung.
+        self.assertEqual(
+            pruefe_adresse("bitcoin:" + P2WPKH + "?amount=0.01")["address"],
+            P2WPKH,
+        )
+
+    def test_api_adresse(self):
+        main.set_chain_network("main")
+        koerper = api_tools_quanten_adresse(_State(), {"address": P2WPKH})
+        self.assertEqual(koerper["stufe"], STUFE_BEIM_AUSGEBEN)
+        self.assertEqual(
+            api_tools_quanten_adresse(_State(), {})["status"], "ungueltig"
+        )
+
+
+class TestBestand(unittest.TestCase):
+
+    def setUp(self):
+        main.set_chain_network("main")
+
+    def _lauf(self, cache: dict, eintraege=None):
+        eintraege = eintraege or [_Eintrag("Cold Storage")]
+        return bestand(
+            eintraege=eintraege,
+            lade_bestand=lambda s: cache.get(s),
+        )
+
+    def test_summen_und_reihenfolge(self):
+        cache = {"xpub-test": [
+            {"address": P2WPKH, "value": 1_000, "txid": "aa", "vout": 0},
+            {"address": P2TR, "value": 5_000, "txid": "bb", "vout": 1},
+            {"address": P2PKH, "value": 2_000, "txid": "cc", "vout": 0},
+        ]}
+        ergebnis = self._lauf(cache)
+        self.assertEqual(ergebnis["gesamt_anzahl"], 3)
+        self.assertEqual(ergebnis["gesamt_sats"], 8_000)
+        self.assertEqual(ergebnis["offen_anzahl"], 1)
+        self.assertEqual(ergebnis["offen_sats"], 5_000)
+        # Offene Ausgabe zuerst.
+        self.assertEqual(ergebnis["liste"][0]["txid"], "bb")
+        self.assertEqual(ergebnis["liste"][0]["wallet"], "Cold Storage")
+        self.assertEqual(ergebnis["liste"][0]["wallet_id"], "id-Cold Storage")
+        stufen = {s["stufe"]: s for s in ergebnis["stufen"]}
+        self.assertEqual(stufen[STUFE_OFFEN]["sats"], 5_000)
+        self.assertEqual(stufen[STUFE_BEIM_AUSGEBEN]["anzahl"], 2)
+
+    def test_ohne_adresse_bleibt_unklar(self):
+        """Eine bare P2PK-Ausgabe hat keine Adresse — nicht raten."""
+        cache = {"xpub-test": [{"address": "", "value": 900, "txid": "dd"}]}
+        ergebnis = self._lauf(cache)
+        self.assertEqual(ergebnis["liste"][0]["stufe"], STUFE_UNKLAR)
+        self.assertEqual(ergebnis["liste"][0]["typ"], "ohne_adresse")
+
+    def test_pending_und_leerer_cache(self):
+        cache = {"xpub-test": [
+            {"address": P2WPKH, "value": 100, "spending_pending": True},
+        ]}
+        ergebnis = self._lauf(cache)
+        self.assertEqual(ergebnis["gesamt_anzahl"], 0)
+        leer = bestand(eintraege=[_Eintrag("Leer")], lade_bestand=lambda s: None)
+        self.assertEqual(leer["gesamt_anzahl"], 0)
+        self.assertEqual(leer["wallets"], 1)
+
+    def test_deckel_der_liste(self):
+        cache = {"xpub-test": [
+            {"address": P2TR, "value": 1, "txid": f"{i:04x}", "vout": 0}
+            for i in range(LISTE_DECKEL + 7)
+        ]}
+        ergebnis = self._lauf(cache)
+        self.assertEqual(len(ergebnis["liste"]), LISTE_DECKEL)
+        self.assertEqual(ergebnis["weitere"], 7)
+        self.assertEqual(ergebnis["offen_anzahl"], LISTE_DECKEL + 7)
+
+    def test_abriss_wird_weitergegeben(self):
+        def abbruch():
+            raise RuntimeError("abgebrochen")
+
+        with self.assertRaises(RuntimeError):
+            bestand(
+                eintraege=[_Eintrag("X")],
+                lade_bestand=lambda s: [],
+                raise_if_cancelled=abbruch,
+            )
+
+
+class TestOberflaeche(unittest.TestCase):
+
+    def test_karte_und_katalog(self):
+        wurzel = Path(__file__).resolve().parent.parent
+        html = (wurzel / "web" / "index.html").read_text(encoding="utf-8")
+        for stelle in (
+            'data-i18n="tools.quantumHeading"',
+            'id="tools-quanten"',
+            'id="tools-quanten-adresse"',
+            'id="tools-quanten-einzel"',
+            'id="tools-quanten-wallet"',
+            'id="tools-quanten-stufen"',
+        ):
+            self.assertIn(stelle, html)
+        for sprache in ("de", "en"):
+            katalog = (wurzel / "web" / "locales" / f"{sprache}.json").read_text(
+                encoding="utf-8"
+            )
+            for schluessel in (
+                "tools.quantumHeading",
+                "tools.quantumGrenze",
+                "tools.quantumSummary",
+                "tools.quantumItem",
+            ):
+                self.assertIn(schluessel, katalog)
+        # Die Karte steht zwischen Adress-Werkzeug und Cache-Suche.
+        self.assertLess(
+            html.index('id="tools-meine"'), html.index('id="tools-quanten"')
+        )
+        self.assertLess(
+            html.index('id="tools-quanten"'), html.index('id="tools-cache"')
+        )
+        # Fuenf Werkzeuge im Kopftext, nicht mehr vier.
+        self.assertIn("Fünf getrennte Werkzeuge", html)
+
+
+class TestQuantenApi(ApiTestBasis):
+    """Dieselbe Strecke wie der Browser: echter Server, echter Token."""
+
+    def test_einzeladresse(self):
+        status, koerper = self.anfrage(
+            "/api/tools/quanten-adresse",
+            methode="POST",
+            daten={"address": BIP84_RECEIVE_0},
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(koerper["status"], "ok")
+        self.assertEqual(koerper["typ"], "p2wpkh")
+        self.assertEqual(koerper["stufe"], STUFE_BEIM_AUSGEBEN)
+
+    def test_bestand_laeuft_als_job(self):
+        status, koerper = self.anfrage(
+            "/api/tools/quanten-bestand",
+            methode="POST",
+            daten={"wallet_id": "*"},
+        )
+        self.assertEqual(status, 202)
+        self.assertIn("id", koerper)
+
+
+if __name__ == "__main__":
+    unittest.main()

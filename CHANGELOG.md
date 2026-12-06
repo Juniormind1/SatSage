@@ -9,6 +9,8 @@ Neue Einträge oben. Format angelehnt an [Keep a Changelog](https://keepachangel
 
 ## [Unveröffentlicht]
 
+- **Tools · Quanten-Exposition:** Eine fünfte Karte ordnet den offenen Bestand nach Quanten-Exposition. P2PK, bare Multisig und Taproot zeigen den Pubkey ab Anlage — diese Coins sind gegen einen Quantenrechner schon heute exponiert. P2PKH, P2SH und SegWit legen ihn erst beim Ausgeben offen. Die Karte zählt Sats je Stufe und listet die betroffenen UTXOs mit Sprung ins Wallet; ein Feld darunter prüft eine einzelne Adresse, ohne Netzabfrage. Quelle ist der UTXO-Cache, nicht die Chain. Grenze steht in der Karte: Wiederverwendete Adressen erkennt die Einordnung nicht.
+
 - **Anmeldung · Touch ID (macOS, opt-in):** Auf einem Mac mit Touch ID lässt sich das Passwort beim Anmelden durch den Fingerabdruck ersetzen. Aktivieren geht nach dem Login (Häkchen auf der Anmeldeseite) oder in Einstellungen · Passwort, nur mit dem getippten Passwort. Das Passwortfeld bleibt immer da. Passwort ändern oder löschen, „Passwort vergessen“ und geänderte Fingerabdrücke schalten Touch ID ab. Nur am Mac selbst, nicht über das Netzwerk. Linux, Windows, StartOS und Umbrel ändern sich nicht. Der macOS-Build braucht dafür `swiftc` (Xcode Command Line Tools), sonst entsteht er ohne Touch ID. Diagnose steht in `logs/touchid.log`: nur Codes (LAError, Keychain-OSStatus, Gate, Dauer), nie das Passwort.
 
 - **Börsenhistorie · Zuordnung:** Auszahlungen können einem eigenen Empfang zugeordnet werden (exakte TxID automatisch, sonst Vorschlag über Adresse oder Betrag und Zeit). Bestätigen und Ablehnen ändert nur die Erklärung. Datum, Grundlage und Farbe im Herkunftsbaum und im Steuerjahr bleiben unverändert.
