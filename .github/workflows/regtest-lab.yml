@@ -91,6 +91,15 @@ jobs:
           SATSAGE_SPLASH: "0"
         run: python3 lab/regtest/scripts/verify_electrs_gap.py
 
+      - name: Jede Datenquelle allein gegen das Inventar
+        env:
+          TOR_AUTOSTART: "0"
+          NETWORK: regtest
+          SATSAGE_ANSI_MENU: "0"
+          SATSAGE_TERMINAL_MENU: "0"
+          SATSAGE_SPLASH: "0"
+        run: python3 lab/regtest/scripts/verify_quellen_inventar.py
+
       - name: Quanten-Exposition
         env:
           NETWORK: regtest
@@ -121,15 +130,6 @@ jobs:
             sleep 20
           done
           test "$ok" = 1
-
-      - name: Jede Datenquelle allein gegen das Inventar
-        env:
-          TOR_AUTOSTART: "0"
-          NETWORK: regtest
-          SATSAGE_ANSI_MENU: "0"
-          SATSAGE_TERMINAL_MENU: "0"
-          SATSAGE_SPLASH: "0"
-        run: python3 lab/regtest/scripts/verify_quellen_inventar.py
 
       - name: Playwright für Dachboden
         run: |
