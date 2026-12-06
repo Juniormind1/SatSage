@@ -2,12 +2,12 @@ import { VersionInfo } from '@start9labs/start-sdk'
 
 /** Package-Version = App-VERSION aus dem Repo-Root, Revision :0. */
 export const current = VersionInfo.of({
-  version: '1.0.2:0',
+  version: '1.0.3:0',
   releaseNotes: {
     en_US:
-      'SatSage 1.0.2. A libbitcoin indexer is queried natively when its address index is listed under store.address, and SatSage stays on the query port that answered. Password and key fields have an eye button to show and hide the input. After the history scan the group "Already spent" stays below the UTXOs. The navigation stays pinned on wide screens, and the history log groups progress lines by 10, 20 or 50 addresses.',
+      'SatSage 1.0.3. The quantum exposure card shows which UTXOs have a visible public key: red, latent (several UTXOs on a never-spent address), yellow (history incomplete) and green. After a spend, nested SegWit and P2WSH multisig count as red too. The list is grouped by address. New button PSBT: moves all red UTXOs to fresh addresses of the same wallet, per address or per wallet, as unsigned PSBTs with RBF. Hot release for urgency: the PSBT move is tested on regtest only, not with real wallets or hardware wallets.',
     de_DE:
-      'SatSage 1.0.2. Ein libbitcoin-Indexer wird auch dann direkt abgefragt, wenn sein Adressindex unter store.address steht, und SatSage bleibt bei dem Abfrage-Port, der geantwortet hat. Passwort- und Schlüsselfelder haben ein Auge, das die Eingabe zeigt und wieder verbirgt. Nach dem Verlaufsscan bleibt die Gruppe „Bereits ausgegeben“ unter den UTXOs stehen. Die Navigation bleibt auf breiten Bildschirmen angeheftet, und das Verlaufs-Log fasst den Fortschritt zu 10, 20 oder 50 Adressen zusammen.',
+      'SatSage 1.0.3. Die Karte Quanten-Exposition zeigt, bei welchen UTXOs der Pubkey sichtbar ist: rot, latent (mehrere UTXOs auf einer nie ausgegebenen Adresse), gelb (Verlauf unvollständig) und grün. Nested SegWit und P2WSH-Multisig sind nach einem Spend ebenfalls rot. Die Liste ist nach Adresse gruppiert. Neuer Knopf PSBT: zieht alle roten UTXOs auf frische Adressen derselben Wallet um, adressweise oder walletweise, als unsignierte PSBTs mit RBF. Hot Release wegen Dringlichkeit: Der PSBT-Umzug ist nur im Regtest getestet, nicht mit echten Wallets oder Hardware-Wallets.',
   },
   migrations: {},
 }).satisfies('0.1.0:0')

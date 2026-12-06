@@ -9,6 +9,22 @@
 
 <p align="center"><a href="README.en.md">🇬🇧 English version</a></p>
 
+## Neu in 1.0.3: Quanten-Exposure
+
+Die Karte **Quanten-Exposure** unter „Tools“ zeigt, welche deiner UTXOs für einen künftigen Quantenrechner angreifbar sind, weil ihr öffentlicher Schlüssel schon sichtbar ist:
+
+- **rot:** Pubkey ist sichtbar (Taproot und P2PK ab Anlage, sonst nach einem früheren Spend derselben Adresse, auch bei Nested SegWit und P2WSH-Multisig).
+- **orange, latent:** mehrere UTXOs auf einer nie ausgegebenen Adresse. Der erste Teil-Spend würde den Schlüssel für den Rest offenlegen.
+- **gelb:** der Verlauf reicht nicht, „klären“ holt ihn nach.
+- **grün:** erst beim Ausgeben gefährdet.
+
+Alles läuft lokal und fragt zuerst deinen eigenen Node, es gehen keine Adressen oder xpubs an Fremdserver. Die Liste ist nach Adresse gruppiert.
+
+Der Knopf **PSBT** zieht alle roten UTXOs auf frische Adressen derselben Wallet um: **adressweise** (eine PSBT je roter Adresse) oder **walletweise** (eine PSBT je Wallet). Es entstehen unsignierte PSBTs mit RBF, ohne Wechselgeld und nie auf Taproot. Signiert und gesendet wird in deiner Wallet oder Hardware-Wallet, am besten zeitlich versetzt.
+
+> **Die Quanten-Exposure-Anzeige ist auch im Mainnet getestet. Hot Release wegen Dringlichkeit: Der PSBT-Umzug ist nur im Regtest getestet, nicht mit echten Wallets oder Hardware-Wallets.** Bitte jede PSBT vor dem Signieren prüfen und zuerst mit einem kleinen Betrag testen.
+
+
 https://github.com/user-attachments/assets/4078fbfa-0516-4372-8001-ff06609d5f5e
 
 <p align="center">
