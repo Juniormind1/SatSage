@@ -14,6 +14,12 @@ die Einordnung:
 | 4 | Müll statt Adresse | ``ungueltig`` |
 | 5 | Bestand | offen = genau das Taproot-UTXO; P2PKH und P2WPKH ``nicht_geprueft``, weil der Lauf keinen fertigen Verlauf hat |
 
+Zweiter Teil (``quanten_lab.baue_szenario``, echte Spends, Electrs-Verlauf über
+„Klären“): Wiederverwendung nach einem Spend ist **rot** auch bei Nested SegWit
+(P2SH-P2WPKH) und 2-aus-3-Multisig (P2WSH), zwei UTXOs auf einer nie ausgegebenen
+Adresse sind **latent**, ein einzelner UTXO bleibt grün, Taproot ist offen (rot).
+Die Liste ist nach Adresse gruppiert: Kopfzeile = schlechteste Stufe, Summe, Anzahl.
+
 Die Wallets heißen ``lab-quanten-pkh``, ``-wpkh``, ``-tr`` und stehen **nicht**
 in ``WALLET_*`` der Lab-Env — geprüft wird gegen eine eigene Kopie.
 """
@@ -365,8 +371,61 @@ def main() -> int:
             shutil.rmtree(wurzel, ignore_errors=True)
     if fehler:
         return fehler
+    fehler = _pruefe_neue_stufen(optionen)
+    if fehler:
+        return fehler
     print("OK Quanten-Exposition: alle Fälle grün.", flush=True)
     return 0
+
+
+def _pruefe_neue_stufen(optionen) -> int:
+    """Rot nach Spend (Nested, P2WSH-Multisig), latent, Gruppen — gegen echte Lab-Spends."""
+    import quanten_lab as q
+
+    print("Zweiter Teil: rot nach Spend (Nested, Multisig), latent, Gruppen…", flush=True)
+    welt = q.Welt()
+    ss = None
+    try:
+        sz = q.baue_szenario(welt, viele=2)
+        ss = q.SatSage(sz, behalten=optionen.keep)
+        bestand = ss.abgleichen()
+        rc = q.pruefe_stufen(bestand, sz)
+        if rc:
+            return rc
+        je_name = {}
+        for g in bestand["gruppen"]:
+            je_name.setdefault(g["wallet"], []).append(g)
+        nested = [u for u in sz.utxos if u.wallet == "Lab PSBT Nested" and u.soll == "rot"]
+        multi = [u for u in sz.utxos if u.wallet == "Lab PSBT Multi" and u.soll == "rot"]
+        ist = {u["txid"] + ":" + u["vout"].__str__(): u for u in q._alle_utxos(bestand)}
+        for etikett, liste, typ in (("Nested SegWit", nested, "p2sh"), ("P2WSH-Multisig", multi, "p2wsh")):
+            if len(liste) != 1:
+                return q.fehler(f"{etikett}: Szenario hat {len(liste)} rote UTXOs")
+            zeile = ist[liste[0].key]
+            if zeile["stufe"] != "schon_veroeffentlicht" or zeile["typ"] != typ:
+                return q.fehler(f"{etikett}: {zeile['typ']}/{zeile['stufe']}")
+            print(f"  OK  {etikett}: nach Spend schon_veroeffentlicht (rot)", flush=True)
+        latent = [g for g in bestand["gruppen"] if g["stufe"] == "latent"]
+        if [(g["anzahl"], g["sats"]) for g in latent] != [(2, 200_019)]:
+            return q.fehler(f"Latente Gruppen: {[(g['anzahl'], g['sats']) for g in latent]}")
+        print("  OK  latent: eine Adresse mit 2 UTXOs (200019 sats), orange", flush=True)
+        zwei_rot = [g for g in bestand["gruppen"] if g["wallet"] == "Lab PSBT Segwit"
+                    and g["stufe"] == "schon_veroeffentlicht" and g["anzahl"] == 2]
+        if len(zwei_rot) != 1 or zwei_rot[0]["sats"] != 310_012 + 320_017:
+            return q.fehler("Gruppe mit zwei roten UTXOs auf einer Adresse fehlt")
+        reihenfolge = [g["stufe"] for g in bestand["gruppen"]]
+        rang = {s: i for i, s in enumerate(
+            ["offen", "schon_veroeffentlicht", "latent", "nicht_geprueft", "unklar", "beim_ausgeben"])}
+        if reihenfolge != sorted(reihenfolge, key=rang.get):
+            return q.fehler("Gruppen sind nicht nach Stufe sortiert")
+        print(f"  OK  {bestand['gruppen_gesamt']} Adressgruppen, Kopfzeile = schlechteste Stufe/Summe/Anzahl", flush=True)
+        return 0
+    except Exception as exc:  # noqa: BLE001
+        return _fehler(f"Zweiter Teil: {type(exc).__name__}: {str(exc)[:300]}")
+    finally:
+        if ss is not None:
+            ss.schliessen()
+        welt.schliessen()
 
 
 if __name__ == "__main__":
