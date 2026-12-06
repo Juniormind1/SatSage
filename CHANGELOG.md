@@ -9,6 +9,8 @@ Neue Einträge oben. Format angelehnt an [Keep a Changelog](https://keepachangel
 
 ## [Unveröffentlicht]
 
+- **Tools · Quanten-Exposition:** Eine fünfte Karte ordnet den offenen Bestand nach Quanten-Exposition. P2PK, bare Multisig und Taproot zeigen den Pubkey ab Anlage — diese Coins sind gegen einen Quantenrechner schon heute exponiert. P2PKH, P2SH und SegWit legen ihn erst beim Ausgeben offen. Die Karte zählt Sats je Stufe und listet die betroffenen UTXOs mit Sprung ins Wallet; ein Feld darunter prüft eine einzelne Adresse, ohne Netzabfrage. Quelle ist der UTXO-Cache, nicht die Chain. Grenze steht in der Karte: Wiederverwendete Adressen erkennt die Einordnung nicht.
+
 - **Herkunftsnetz:** Der Pfeil in der Ringmitte erscheint nur, wenn an diesem Output Käufe aus der Börsenhistorie hängen. Eine Zuordnung ohne Käufe und eine reine Einzahlung bleiben der gestrichelte Kreis eines externen Zuflusses. Der Tooltip heißt „Börsenkäufe - hier endet der Zweig“.
 
 - **Börsenhistorie · Zuordnung:** Die Meldung „Zuordnung läuft noch“ nennt die Zahl der schon entstandenen Zuweisungen. Am Ende steht dieselbe Zahl.

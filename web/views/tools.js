@@ -749,3 +749,278 @@ function bindeSchatzKnopf() {
 }
 
 bindeSchatzKnopf();
+
+/* ---------- Quanten-Exposition -------------------------------------------
+   Zwei Wege in einer Karte: der Bestand aller Wallets nach Expositionsstufe
+   (Job, aus dem UTXO-Cache) und eine einzelne Adresse (synchron, ohne Netz).
+   Stufe „offen“ heißt: der Pubkey steht ab Anlage on-chain. „beim_ausgeben“
+   heißt: erst der Spend legt ihn offen. */
+
+let quantenJobId = null;
+let quantenTimer = null;
+let quantenLogStand = { index: 0, knoten: [], texte: [] };
+let quantenListeAnzeigen = false;
+
+function fuelleQuantenWallets() {
+  const wahl = $("#tools-quanten-wallet");
+  if (!wahl) return;
+  const bisher = wahl.value || "*";
+  const wallets = (Zustand.config && Zustand.config.wallets) || [];
+  wahl.replaceChildren();
+  const alle = document.createElement("option");
+  alle.value = "*";
+  alle.textContent = t("tools.treasureAll");
+  wahl.append(alle);
+  for (const wallet of wallets) {
+    if (!wallet || !wallet.id) continue;
+    const option = document.createElement("option");
+    option.value = wallet.id;
+    option.textContent = wallet.name || wallet.id;
+    wahl.append(option);
+  }
+  wahl.value = [...wahl.options].some((o) => o.value === bisher) ? bisher : "*";
+  wahl.disabled = Boolean(quantenJobId);
+}
+
+function quantenStatus(text) {
+  const el = $("#tools-quanten-status");
+  if (!el) return;
+  setzeText(el, text || "");
+  el.hidden = !text;
+}
+
+function quantenEinzelErgebnis(text, art) {
+  const el = $("#tools-quanten-einzel-ergebnis");
+  if (!el) return;
+  el.className = "tools-ergebnis" + (art ? " tools-ergebnis-" + art : "");
+  setzeText(el, text || "");
+  el.hidden = !text;
+}
+
+function quantenStufenName(stufe) {
+  if (stufe === "offen") return t("tools.quantumOpen");
+  if (stufe === "beim_ausgeben") return t("tools.quantumPending");
+  return t("tools.quantumUnclear");
+}
+
+function quantenKnopfStand() {
+  const knopf = $("#tools-quanten");
+  const abbruch = $("#tools-quanten-abbruch");
+  const laeuft = Boolean(quantenJobId);
+  if (knopf) knopf.disabled = laeuft;
+  if (abbruch) abbruch.hidden = !laeuft;
+  const wahl = $("#tools-quanten-wallet");
+  if (wahl) wahl.disabled = laeuft;
+}
+
+function quantenZeile(daten) {
+  const li = document.createElement("li");
+  if (daten.stufe === "offen") li.className = "tools-quanten-offen";
+  const knopf = document.createElement("button");
+  knopf.type = "button";
+  knopf.className = "ankunft-link";
+  knopf.textContent = t("tools.quantumItem", {
+    amount: formatSats(daten.value_sats || 0),
+    wallet: daten.wallet || "",
+    typ: daten.typ || "",
+    stage: quantenStufenName(daten.stufe),
+    address: kuerze(daten.address || "", 12, 8),
+  });
+  const key = daten.txid ? daten.txid + ":" + daten.vout : "";
+  knopf.addEventListener("click", () => {
+    if (!daten.wallet_id || !key) return;
+    if (typeof springeZuWalletUtxo === "function") {
+      springeZuWalletUtxo(daten.wallet_id, key, daten.address || "").then((ok) => {
+        if (!ok && typeof zeigeWallet === "function") {
+          zeigeWallet(daten.wallet_id).catch(() => {});
+        }
+      });
+    }
+  });
+  li.append(knopf);
+  return li;
+}
+
+function zeichneQuantenListe(daten) {
+  const liste = $("#tools-quanten-stufen");
+  if (!liste) return;
+  liste.replaceChildren();
+  if (!quantenListeAnzeigen || Zustand.ansicht !== "tools" || !daten) {
+    liste.hidden = true;
+    return;
+  }
+  const zeilen = (daten.liste || []).map(quantenZeile);
+  liste.append(...zeilen);
+  liste.hidden = !zeilen.length;
+}
+
+function quantenSummenText(daten) {
+  if (!daten || !daten.gesamt_anzahl) return t("tools.quantumEmpty");
+  const teile = [t("tools.quantumSummary", {
+    total: daten.gesamt_anzahl,
+    amount: formatSats(daten.gesamt_sats || 0),
+    wallets: daten.wallets || 0,
+  })];
+  for (const stufe of daten.stufen || []) {
+    if (!stufe.anzahl) continue;
+    teile.push(`${quantenStufenName(stufe.stufe)}: ${stufe.anzahl} · ${formatSats(stufe.sats || 0)}`);
+  }
+  if (daten.weitere) teile.push(t("tools.quantumMore", { n: daten.weitere }));
+  return teile.join(" — ");
+}
+
+function zeichneQuantenErgebnis(daten) {
+  quantenStatus(quantenSummenText(daten));
+  zeichneQuantenListe(daten);
+}
+
+function quantenPollStop() {
+  if (quantenTimer) clearInterval(quantenTimer);
+  quantenTimer = null;
+  quantenJobId = null;
+  quantenKnopfStand();
+}
+
+async function pruefeQuantenJob() {
+  if (!quantenJobId) return;
+  try {
+    const job = await api("/jobs/" + quantenJobId);
+    nimmLogZeilen(job, quantenLogStand);
+    if (job.running) {
+      quantenStatus(job.message || t("tools.quantumRunning"));
+      return;
+    }
+    const daten = job.result || null;
+    if (quantenListeAnzeigen && Zustand.ansicht === "tools" && job.status === "done" && daten) {
+      zeichneQuantenErgebnis(daten);
+    } else if (Zustand.ansicht === "tools" && job.status !== "done") {
+      quantenStatus(job.error || job.message || t("common.netError"));
+      zeichneQuantenListe(null);
+    } else {
+      quantenStatus("");
+    }
+    quantenPollStop();
+  } catch (fehler) {
+    quantenStatus((fehler && fehler.message) || t("common.netError"));
+    quantenPollStop();
+  }
+}
+
+function bindeQuantenJob(id) {
+  quantenJobId = id;
+  quantenLogStand = { index: 0, knoten: [], texte: [] };
+  quantenKnopfStand();
+  if (quantenTimer) clearInterval(quantenTimer);
+  quantenTimer = setInterval(pruefeQuantenJob, 1000);
+  pruefeQuantenJob();
+}
+
+async function starteQuantenBestand() {
+  const knopf = $("#tools-quanten");
+  if (!knopf || knopf.disabled) return;
+  quantenListeAnzeigen = true;
+  zeichneQuantenListe(null);
+  quantenStatus(t("tools.quantumRunning"));
+  knopf.disabled = true;
+  try {
+    const wahl = $("#tools-quanten-wallet");
+    const walletId = (wahl && wahl.value) || "*";
+    const job = await api("/tools/quanten-bestand", {
+      methode: "POST",
+      daten: { wallet_id: walletId },
+    });
+    if (!job || !job.id) {
+      quantenStatus(t("common.netError"));
+      quantenKnopfStand();
+      return;
+    }
+    bindeQuantenJob(job.id);
+  } catch (fehler) {
+    quantenStatus((fehler && fehler.message) || t("common.netError"));
+    quantenPollStop();
+  }
+}
+
+async function brichQuantenBestandAb() {
+  if (!quantenJobId) return;
+  try {
+    await api("/jobs/" + quantenJobId, { methode: "DELETE" });
+  } catch (_) { /* Poll zeigt den Stand */ }
+}
+
+function merkeLaufendenQuantenBestand() {
+  const jobs = Zustand.jobsNav?.jobs || [];
+  const laufend = jobs.find((j) => j.kind === "quanten_bestand" && j.running);
+  if (!laufend || !laufend.id || quantenJobId) return;
+  quantenListeAnzeigen = false;
+  bindeQuantenJob(laufend.id);
+}
+
+async function pruefeQuantenAdresseEinzeln() {
+  const feld = $("#tools-quanten-adresse");
+  const knopf = $("#tools-quanten-einzel");
+  if (!feld || !knopf) return;
+  const adresse = (feld.value || "").trim();
+  if (!adresse) {
+    quantenEinzelErgebnis("");
+    feld.focus();
+    return;
+  }
+  knopf.disabled = true;
+  try {
+    const daten = await api("/tools/quanten-adresse", {
+      methode: "POST",
+      daten: { address: adresse },
+    });
+    if (!daten || daten.status !== "ok") {
+      quantenEinzelErgebnis(t("tools.invalid"), "hinweis");
+      return;
+    }
+    quantenEinzelErgebnis(t("tools.quantumAddressResult", {
+      typ: daten.typ || "",
+      stage: quantenStufenName(daten.stufe),
+    }), daten.stufe === "offen" ? "fremd" : "meine");
+  } catch (fehler) {
+    const status = fehler && fehler.status;
+    quantenEinzelErgebnis(
+      status === 409
+        ? t("tools.preparing")
+        : ((fehler && fehler.message) || t("common.netError")),
+      "hinweis",
+    );
+  } finally {
+    knopf.disabled = false;
+  }
+}
+
+function bindeQuanten() {
+  const knopf = $("#tools-quanten");
+  const einzeln = $("#tools-quanten-einzel");
+  const feld = $("#tools-quanten-adresse");
+  const abbruch = $("#tools-quanten-abbruch");
+  if (knopf && !knopf.dataset.gebunden) {
+    knopf.dataset.gebunden = "1";
+    knopf.addEventListener("click", starteQuantenBestand);
+  }
+  if (abbruch && !abbruch.dataset.gebunden) {
+    abbruch.dataset.gebunden = "1";
+    abbruch.addEventListener("click", brichQuantenBestandAb);
+  }
+  if (einzeln && feld && !einzeln.dataset.gebunden) {
+    einzeln.dataset.gebunden = "1";
+    einzeln.addEventListener("click", pruefeQuantenAdresseEinzeln);
+    feld.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter") return;
+      e.preventDefault();
+      pruefeQuantenAdresseEinzeln();
+    });
+  }
+  fuelleQuantenWallets();
+  quantenKnopfStand();
+}
+
+bindeQuanten();
+window.addEventListener("satsage:lang", () => {
+  fuelleQuantenWallets();
+  quantenKnopfStand();
+});
