@@ -149,6 +149,50 @@
   </div>
 </div>
 
+<!-- Quanten-Karte, „PSBT“: Wallet- oder Adressweise umziehen. -->
+<div id="quanten-psbt-dialog" class="einrichtung" hidden>
+  <div class="einrichtung-karte" role="dialog" aria-modal="true"
+       aria-labelledby="quanten-psbt-titel">
+    <h1 id="quanten-psbt-titel" data-i18n="dialog.quantumPsbt.title">Rote UTXOs umziehen</h1>
+    <p data-i18n="dialog.quantumPsbt.body">
+      Alle roten UTXOs werden auf frische Adressen umgezogen, so dass sie anschließend grün wären. Soll Walletweise konsolidiert werden oder Adresseweise?
+    </p>
+    <div class="einrichtung-knoepfe">
+      <button type="button" id="quanten-psbt-walletweise" class="knopf"
+              data-i18n="dialog.quantumPsbt.wallet"
+              data-i18n-title="dialog.quantumPsbt.walletTitle"
+              title="Eine PSBT je Wallet mit allen roten UTXOs. Günstiger, verknüpft aber die UTXOs einer Wallet.">
+        Walletweise
+      </button>
+      <button type="button" id="quanten-psbt-adressweise" class="knopf knopf-primaer" autofocus
+              data-i18n="dialog.quantumPsbt.address"
+              data-i18n-title="dialog.quantumPsbt.addressTitle"
+              title="Eine PSBT je roter Adresse. Verknüpft nichts, was nicht schon verknüpft ist.">
+        Adressweise
+      </button>
+      <button type="button" id="quanten-psbt-cancel" class="knopf"
+              data-i18n="dialog.quantumPsbt.cancel">
+        Cancel
+      </button>
+    </div>
+  </div>
+</div>
+
+<!-- Quanten-Karte, „PSBT“: Ergebnis nach dem Speichern. -->
+<div id="quanten-psbt-ergebnis-dialog" class="einrichtung" hidden>
+  <div class="einrichtung-karte" role="dialog" aria-modal="true"
+       aria-labelledby="quanten-psbt-ergebnis-titel">
+    <h1 id="quanten-psbt-ergebnis-titel" data-i18n="dialog.quantumPsbtResult.title">PSBTs gespeichert</h1>
+    <p id="quanten-psbt-ergebnis-text" style="white-space: pre-line"></p>
+    <div class="einrichtung-knoepfe">
+      <button type="button" id="quanten-psbt-ergebnis-ok" class="knopf knopf-primaer" autofocus
+              data-i18n="common.ok">
+        OK
+      </button>
+    </div>
+  </div>
+</div>
+
 <!-- Herkunft, Historie, Klären: ohne Electrum kein Suchlauf. -->
 <div id="electrum-spur-dialog" class="einrichtung" hidden>
   <div class="einrichtung-karte" role="dialog" aria-modal="true"
@@ -740,6 +784,11 @@
                     data-i18n="tools.quantumClarify" data-i18n-title="tools.quantumClarifyTitle"
                     title="Fragt nur die Adressen der gelben Ausgänge ab. Nach jeder Adresse wechselt die Farbe.">
               klären
+            </button>
+            <button type="button" id="tools-quanten-psbt" class="knopf"
+                    data-i18n="tools.quantumPsbt" data-i18n-title="tools.quantumPsbtTitle"
+                    title="Zieht alle roten UTXOs auf frische Adressen um und erzeugt dafür unsignierte PSBTs. Signiert und sendet nichts.">
+              PSBT
             </button>
             <button type="button" id="tools-quanten-abbruch" class="knopf" hidden
                     data-i18n="tools.cacheCancel">

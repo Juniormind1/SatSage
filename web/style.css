@@ -2350,11 +2350,18 @@ input[type="text"].fifo-ziel-fee.ungueltig {
 .tools-quanten-liste { list-style: disc; }
 .tools-quanten-liste li::marker { color: var(--blass); }
 .tools-quanten-liste li.quanten-rot::marker { color: var(--krit); }
+.tools-quanten-liste li.quanten-orange::marker { color: #f08a24; }
 .tools-quanten-liste li.quanten-gelb::marker { color: var(--warn); }
 .tools-quanten-liste li.quanten-gruen::marker { color: var(--gut); }
+.tools-quanten-liste li.quanten-gruppe { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.2rem 0.75rem; }
+.tools-quanten-liste li.quanten-gruppe > details { flex: 1 1 auto; min-width: 0; }
+.tools-quanten-liste li.quanten-gruppe summary { cursor: pointer; }
+.tools-quanten-liste .quanten-sprung { font-size: 0.85rem; }
+.tools-quanten-unterliste { list-style: circle; margin: 0.25rem 0 0.25rem 1.1rem; padding: 0; }
 .tools-quanten-liste .ankunft-link { color: var(--text); }
 .tools-quanten-liste .ankunft-link:hover { color: var(--akzent); }
 .tools-ergebnis-quanten-rot { color: var(--krit); font-weight: 650; }
+.tools-ergebnis-quanten-orange { color: #f08a24; font-weight: 650; }
 .tools-ergebnis-quanten-gelb { color: var(--warn); font-weight: 650; }
 .tools-ergebnis-quanten-gruen { color: var(--gut); font-weight: 650; }
 .trace-fokus-leiste {

@@ -802,6 +802,7 @@ function quantenEinzelErgebnis(text, art) {
 
 function quantenAmpel(stufe) {
   if (stufe === "offen" || stufe === "schon_veroeffentlicht") return "rot";
+  if (stufe === "latent") return "orange";
   if (stufe === "beim_ausgeben") return "gruen";
   return "gelb";
 }
@@ -809,6 +810,7 @@ function quantenAmpel(stufe) {
 function quantenStufenName(stufe) {
   if (stufe === "offen") return t("tools.quantumOpen");
   if (stufe === "schon_veroeffentlicht") return t("tools.quantumPublished");
+  if (stufe === "latent") return t("tools.quantumLatent");
   if (stufe === "nicht_geprueft") return t("tools.quantumUnchecked");
   if (stufe === "beim_ausgeben") return t("tools.quantumPending");
   return t("tools.quantumUnclear");
@@ -818,9 +820,11 @@ function quantenKnopfStand() {
   const knopf = $("#tools-quanten");
   const klaeren = $("#tools-quanten-klaeren");
   const abbruch = $("#tools-quanten-abbruch");
+  const psbt = $("#tools-quanten-psbt");
   const laeuft = Boolean(quantenJobId) || Boolean(quantenWarteschlange);
   if (knopf) knopf.disabled = laeuft;
   if (klaeren) klaeren.disabled = laeuft;
+  if (psbt) psbt.disabled = laeuft || quantenPsbtLaeuft;
   if (abbruch) abbruch.hidden = !laeuft;
   const wahl = $("#tools-quanten-wallet");
   if (wahl) wahl.disabled = laeuft;
@@ -854,6 +858,47 @@ function quantenZeile(daten) {
   return li;
 }
 
+/** Kopfzeile je Adresse. Bei einem UTXO genügt die Zeile selbst, sonst klappt die Gruppe auf. */
+function quantenGruppe(gruppe) {
+  const utxos = gruppe.utxos || [];
+  if (utxos.length === 1) return quantenZeile(utxos[0]);
+  const li = document.createElement("li");
+  li.className = "quanten-" + quantenAmpel(gruppe.stufe) + " quanten-gruppe";
+  const details = document.createElement("details");
+  const kopf = document.createElement("summary");
+  kopf.textContent = t("tools.quantumGroup", {
+    amount: formatSats(gruppe.sats || 0),
+    wallet: gruppe.wallet || "",
+    typ: gruppe.typ || "",
+    stage: quantenStufenName(gruppe.stufe),
+    address: kuerze(gruppe.address || "", 12, 8),
+    n: gruppe.anzahl || utxos.length,
+  });
+  const innen = document.createElement("ul");
+  innen.className = "tools-quanten-unterliste";
+  innen.append(...utxos.map(quantenZeile));
+  details.append(kopf, innen);
+  li.append(details);
+  const erster = utxos[0] || {};
+  const sprung = document.createElement("button");
+  sprung.type = "button";
+  sprung.className = "ankunft-link quanten-sprung";
+  sprung.textContent = t("tools.quantumJump");
+  sprung.addEventListener("click", () => {
+    const key = erster.txid ? erster.txid + ":" + erster.vout : "";
+    if (!gruppe.wallet_id || !key) return;
+    if (typeof springeZuWalletUtxo === "function") {
+      springeZuWalletUtxo(gruppe.wallet_id, key, gruppe.address || "").then((ok) => {
+        if (!ok && typeof zeigeWallet === "function") {
+          zeigeWallet(gruppe.wallet_id).catch(() => {});
+        }
+      });
+    }
+  });
+  li.append(sprung);
+  return li;
+}
+
 function zeichneQuantenListe(daten) {
   const liste = $("#tools-quanten-stufen");
   if (!liste) return;
@@ -862,7 +907,7 @@ function zeichneQuantenListe(daten) {
     liste.hidden = true;
     return;
   }
-  const zeilen = (daten.liste || []).map(quantenZeile);
+  const zeilen = (daten.gruppen || []).map(quantenGruppe);
   liste.append(...zeilen);
   liste.hidden = !zeilen.length;
 }
@@ -878,7 +923,7 @@ function quantenSummenText(daten) {
     if (!stufe.anzahl) continue;
     teile.push(`${quantenStufenName(stufe.stufe)}: ${stufe.anzahl} · ${formatSats(stufe.sats || 0)}`);
   }
-  if (daten.weitere) teile.push(t("tools.quantumMore", { n: daten.weitere }));
+  if (daten.gruppen_weitere) teile.push(t("tools.quantumMoreGroups", { n: daten.gruppen_weitere }));
   if (daten.historie_offen) teile.push(t("tools.quantumHistoryGap"));
   return teile.join(" — ");
 }
@@ -1123,6 +1168,198 @@ async function pruefeQuantenAdresseEinzeln() {
   }
 }
 
+/* ---------- Quanten-Karte: Knopf „PSBT“ -------------------------------------
+   Rote UTXOs auf frische Adressen umziehen. Der Server rechnet Bestand, Mempool,
+   Staub und Zieladressen selbst; der Browser schickt nur den Modus (Wallet- oder
+   Adressweise) und lädt die fertigen Dateien herunter (eine .psbt, mehrere als ZIP). */
+
+let quantenPsbtLaeuft = false;
+
+/** Dialog mit drei Knöpfen. Rückgabe: "wallet", "adresse" oder null (Cancel/Escape). */
+function frageQuantenPsbtModus() {
+  return new Promise((resolve) => {
+    const dlg = $("#quanten-psbt-dialog");
+    const walletweise = $("#quanten-psbt-walletweise");
+    const adressweise = $("#quanten-psbt-adressweise");
+    const abbruch = $("#quanten-psbt-cancel");
+    if (!dlg || !walletweise || !adressweise || !abbruch) {
+      resolve(null);
+      return;
+    }
+    dlg.hidden = false;
+    adressweise.focus();
+    const fertig = (wahl) => {
+      walletweise.removeEventListener("click", onWallet);
+      adressweise.removeEventListener("click", onAdresse);
+      abbruch.removeEventListener("click", onAbbruch);
+      dlg.removeEventListener("keydown", onTaste);
+      dlg.hidden = true;
+      resolve(wahl);
+    };
+    const onWallet = () => fertig("wallet");
+    const onAdresse = () => fertig("adresse");
+    const onAbbruch = () => fertig(null);
+    const onTaste = (ev) => {
+      if (ev.key === "Escape") {
+        ev.preventDefault();
+        fertig(null);
+      } else if (ev.key === "Enter" && ev.target === dlg) {
+        // Enter ohne fokussierten Knopf: Standard Adressweise.
+        ev.preventDefault();
+        fertig("adresse");
+      }
+    };
+    walletweise.addEventListener("click", onWallet);
+    adressweise.addEventListener("click", onAdresse);
+    abbruch.addEventListener("click", onAbbruch);
+    dlg.addEventListener("keydown", onTaste);
+  });
+}
+
+function zeigeQuantenPsbtErgebnis(text) {
+  const dlg = $("#quanten-psbt-ergebnis-dialog");
+  const feld = $("#quanten-psbt-ergebnis-text");
+  const ok = $("#quanten-psbt-ergebnis-ok");
+  if (!dlg || !feld || !ok) {
+    quantenStatus(text);
+    return;
+  }
+  feld.textContent = text;
+  dlg.hidden = false;
+  ok.focus();
+  const zu = () => {
+    ok.removeEventListener("click", zu);
+    dlg.removeEventListener("keydown", onTaste);
+    dlg.hidden = true;
+  };
+  const onTaste = (ev) => {
+    if (ev.key !== "Escape" && ev.key !== "Enter") return;
+    ev.preventDefault();
+    zu();
+  };
+  ok.addEventListener("click", zu);
+  dlg.addEventListener("keydown", onTaste);
+}
+
+/** Base64 → Datei herunterladen (kein Server-Pfad, wie der FIFO-Spend-Export). */
+function quantenPsbtHerunterladen(b64, dateiname, typ) {
+  const roh = atob(b64);
+  const bytes = new Uint8Array(roh.length);
+  for (let i = 0; i < roh.length; i += 1) bytes[i] = roh.charCodeAt(i);
+  const url = URL.createObjectURL(new Blob([bytes], { type: typ || "application/octet-stream" }));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = dateiname;
+  a.rel = "noopener";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+}
+
+function quantenPsbtErgebnisText(erg, datei) {
+  const zeilen = [];
+  const psbts = erg.psbts || [];
+  const summe = psbts.reduce((a, p) => a + (p.summe_sats || 0), 0);
+  const inputs = psbts.reduce((a, p) => a + (p.inputs || 0), 0);
+  const gebuehr = psbts.reduce((a, p) => a + (p.fee_sats || 0), 0);
+  zeilen.push(t("tools.quantumPsbtSaved", {
+    n: psbts.length, datei, amount: formatSats(summe), inputs,
+    fee: formatSats(gebuehr), rate: erg.sat_vb,
+  }));
+  for (const w of erg.je_wallet || []) {
+    zeilen.push(t("tools.quantumPsbtPerWallet", { wallet: w.wallet, n: w.anzahl }));
+  }
+  // Adressweise: eine PSBT je Kopfzeile der Quanten-Liste, gleiche Adresse.
+  if (erg.modus === "adresse") {
+    for (const p of psbts) {
+      if (!p.quelle) continue;
+      zeilen.push(t("tools.quantumPsbtGroupLine", {
+        address: p.quelle, wallet: p.wallet, n: p.inputs, datei: p.datei,
+      }));
+    }
+  }
+  const staub = erg.staub || [];
+  if (staub.length) {
+    zeilen.push("", t("tools.quantumPsbtDustHead", { n: staub.length }));
+    for (const u of staub.slice(0, 20)) {
+      zeilen.push(t("tools.quantumPsbtDustLine", {
+        amount: formatSats(u.wert_sats || 0), wallet: u.wallet, address: u.adresse,
+      }));
+    }
+    if (staub.length > 20) zeilen.push(t("tools.quantumMore", { n: staub.length - 20 }));
+  }
+  const skip = erg.uebersprungen || [];
+  if (skip.length) {
+    zeilen.push("", t("tools.quantumPsbtSkipHead", {
+      n: skip.reduce((a, s) => a + (s.anzahl || 0), 0),
+    }));
+    for (const s of skip) {
+      zeilen.push(t("tools.quantumPsbtSkipLine", {
+        wallet: s.wallet, n: s.anzahl, amount: formatSats(s.sats || 0),
+        reason: t("tools.quantumPsbtSkip." + s.grund) + (s.text ? " (" + s.text + ")" : ""),
+      }));
+    }
+  }
+  for (const w of erg.warnungen || []) {
+    if (w.grund === "gap") {
+      zeilen.push("", t("tools.quantumPsbtGap", { wallet: w.wallet, n: w.unbenutzt, gap: w.gap }));
+    }
+  }
+  if (erg.latent_anzahl) {
+    zeilen.push("", t("tools.quantumPsbtLatent", {
+      n: erg.latent_anzahl, amount: formatSats(erg.latent_sats || 0),
+    }));
+  }
+  zeilen.push("", t("tools.quantumPsbtTiming"));
+  if (!erg.mempool_geprueft || erg.adresse_geprueft === false) {
+    zeilen.push(t("tools.quantumPsbtUnchecked"));
+  }
+  return zeilen.join("\n");
+}
+
+async function starteQuantenPsbt() {
+  const knopf = $("#tools-quanten-psbt");
+  if (!knopf || knopf.disabled || quantenPsbtLaeuft) return;
+  const modus = await frageQuantenPsbtModus();
+  if (!modus) return;
+  quantenPsbtLaeuft = true;
+  knopf.disabled = true;
+  quantenStatus(t("tools.quantumPsbtRunning"));
+  try {
+    const erg = await api("/tools/quanten-psbt", {
+      methode: "POST",
+      daten: { modus, wallet_id: quantenWalletWahl() },
+    });
+    if (!erg || erg.status === "keine_rote") {
+      quantenStatus(t("tools.quantumPsbtNone"));
+      return;
+    }
+    if (erg.status !== "ok" || !(erg.psbts || []).length) {
+      quantenStatus("");
+      zeigeQuantenPsbtErgebnis(
+        t("tools.quantumPsbtNothingBuilt") + "\n\n" + quantenPsbtErgebnisText({ ...erg, psbts: [] }, "").split("\n").slice(1).join("\n"),
+      );
+      return;
+    }
+    let datei;
+    if (erg.psbts.length === 1) {
+      datei = erg.psbts[0].datei;
+      quantenPsbtHerunterladen(erg.psbts[0].psbt_base64, datei);
+    } else {
+      datei = erg.zip_datei;
+      quantenPsbtHerunterladen(erg.zip_base64, datei, "application/zip");
+    }
+    quantenStatus("");
+    zeigeQuantenPsbtErgebnis(quantenPsbtErgebnisText(erg, datei));
+  } catch (fehler) {
+    quantenStatus((fehler && fehler.message) || t("common.netError"));
+  } finally {
+    quantenPsbtLaeuft = false;
+    quantenKnopfStand();
+  }
+}
+
 function bindeQuanten() {
   const knopf = $("#tools-quanten");
   const klaeren = $("#tools-quanten-klaeren");
@@ -1140,6 +1377,11 @@ function bindeQuanten() {
   if (abbruch && !abbruch.dataset.gebunden) {
     abbruch.dataset.gebunden = "1";
     abbruch.addEventListener("click", brichQuantenBestandAb);
+  }
+  const psbt = $("#tools-quanten-psbt");
+  if (psbt && !psbt.dataset.gebunden) {
+    psbt.dataset.gebunden = "1";
+    psbt.addEventListener("click", starteQuantenPsbt);
   }
   if (einzeln && feld && !einzeln.dataset.gebunden) {
     einzeln.dataset.gebunden = "1";
