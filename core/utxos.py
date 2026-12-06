@@ -115,6 +115,10 @@ def utxo_as_dict(
                 and not utxo.get("spending_pending")
             )
         ),
+        "staub": bool(utxo.get("staub")),
+        "staub_kampagne": str(utxo.get("staub_kampagne") or ""),
+        "staub_verknuepft": bool(utxo.get("staub_verknuepft")),
+        "staub_gleiche": int(utxo.get("staub_gleiche") or 0),
     }
 
     if immutable_cache_dir:
@@ -173,6 +177,13 @@ def utxo_as_dict(
             eintrag["boerse_namen"] = list(gespeichert.get("boerse_namen") or [])
             eintrag["tx_class"] = str(gespeichert.get("tx_class") or "")
 
+    try:
+        from core.boerse.zuordnung import erklaerung_fuer_outpoint
+        eintrag["boerse_erklaerung"] = erklaerung_fuer_outpoint(
+            eintrag.get("txid") or "", eintrag.get("vout")
+        )
+    except Exception:
+        eintrag["boerse_erklaerung"] = None
     return eintrag
 
 

@@ -343,6 +343,24 @@ def lot_ring(
     }
 
 
+def _hat_boerse_kaeufe(key: str, overlay) -> bool:
+    """True, wenn an diesem Output Käufe der Börsenhistorie hängen.
+
+    Nur FIFO-Lose mit Kaufart ``kauf``. Eine Zuordnung ohne Käufe und eine
+    reine Einzahlung lassen den fremden Eingang gestrichelt.
+    """
+    if overlay is None:
+        return False
+    treffer = re.fullmatch(r"([0-9a-fA-F]{64}):(\d+)", str(key or ""))
+    if not treffer:
+        return False
+    lose = overlay.lose_fuer_outpoint(treffer.group(1), int(treffer.group(2)))
+    return any(
+        getattr(los, "kauf_art", "") == "kauf" and int(getattr(los, "sats", 0) or 0) > 0
+        for los in lose or ()
+    )
+
+
 def _typ(knoten: dict) -> str:
     typ = knoten.get("type")
     if typ == "internal":
@@ -638,6 +656,7 @@ def flach(
     block_zeit: Callable[[int], int | None] | None = None,
     max_knoten: int = MAX_KNOTEN,
     fifo: FifoKontext | None = None,
+    boerse=None,
 ) -> dict:
     """
     Flaches Herkunftsnetz des Fokus-UTXO aus dem gespeicherten UI-Baum.
@@ -745,7 +764,7 @@ def flach(
             eigen = typ in (TYP_EIGEN, TYP_HORIZONT)
             enkel = kind.get("children") or []
             ende = typ != TYP_EIGEN or not enkel
-            neu(key, {
+            eintrag = {
                 "key": key,
                 "typ": typ,
                 "value_sats": sats,
@@ -756,7 +775,11 @@ def flach(
                 "tiefe": tiefe + 1,
                 "n": 0,
                 **zeitfelder(output_zeit(kind, block_zeit)),
-            })
+            }
+            # Pfeil nur, wenn die Börsenhistorie Käufe an diesen Output hängt.
+            if typ == TYP_FREMD and _hat_boerse_kaeufe(eltern_key, boerse):
+                eintrag["boerse"] = True
+            neu(key, eintrag)
             kante(key, eltern_key, 0.0, eigen)
             instanz[id(kind)] = (key, None)
             plan.append((kind, key, typ, False))

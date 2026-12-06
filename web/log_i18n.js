@@ -14,6 +14,15 @@
 
   /** @type {Array<[RegExp, string|((...a:string[])=>string)]>} */
   const MUSTER = [
+    [/^Zuordnung startet…$/, "Matching starts…"],
+    [/^Zuordnung läuft noch, (\d+) s… · (.+) Zuweisungen$/, "Matching still running, $1 s… · $2 assignments"],
+    [/^Zuordnung läuft noch, (\d+) s…$/, "Matching still running, $1 s…"],
+    [/^Zuordnung fertig: (.+) Zuweisungen\.$/, "Matching finished: $1 assignments."],
+    [/^Zuordnung fertig\.$/, "Matching finished."],
+    [/^Automatch läuft noch, (\d+) s…$/, "Automatch still running, $1 s…"],
+    [/^Zuordnung fehlgeschlagen: (.+)$/, "Matching failed: $1"],
+    [/^Automatch startet…$/, "Automatch starts…"],
+    [/^Automatch fertig: (.+) bestätigt\.$/, "Automatch finished: $1 confirmed."],
     // --- Frontend / Jobs: Scan & Queue ---
     [/^Lade Block-Header ab SegWit \(Block 481\.824, August 2017\) — einmalig, für alle späteren Wallets\.$/,
       "Loading block headers from SegWit (block 481,824, August 2017) — one-time, for all later wallets."],

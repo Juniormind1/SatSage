@@ -50,6 +50,46 @@ _TABELLE: list[tuple[str, str]] = [
      "Generated with SatSage from locally available wallet/cache data.\n"
      "TxIDs and addresses are given in full. Origin: on-chain hop chain\n"
      "(no exchange records). PDF: in the browser use “Print → Save as PDF”."),
+    ("Herkunft: on-chain Hop-Kette; bestätigte Börsenauszahlungen zusätzlich "
+     "als Börsenbeleg (FIFO je Konto, Einzelkaufpreis je Los). Die "
+     "On-Chain-Anschaffung bleibt stehen.",
+     "Origin: on-chain hop chain; confirmed exchange withdrawals additionally "
+     "as an exchange record (FIFO per account, unit purchase price per lot). "
+     "The on-chain acquisition date stays."),
+    ("Börsenbeleg: bestätigte Auszahlungen sind per FIFO je Börsenkonto bis "
+     "zum Kauf oder zur Einzahlung zurückgerechnet. Die On-Chain-Anschaffung "
+     "bleibt stehen. Wo die Historie nicht reicht, bleibt der Rest nur on-chain.",
+     "Exchange record: confirmed withdrawals are traced back by FIFO per "
+     "exchange account to the purchase or the deposit. The on-chain "
+     "acquisition date stays. Where the history does not cover the amount, "
+     "the remainder stays on-chain only."),
+    ("Börsenkäufe (Börsenbeleg, FIFO je Konto)",
+     "Exchange purchases (exchange record, FIFO per account)"),
+    ("Die On-Chain-Anschaffung oben bleibt unverändert.\n"
+     "  Die Tabelle nennt die Käufe und Einzahlungen, die diese Lose laut\n"
+     "  Börsenhistorie erklären.",
+     "The on-chain acquisition above stays unchanged.\n"
+     "  The table lists the purchases and deposits that explain these lots\n"
+     "  according to the exchange history."),
+    ("<th class=\"r\">Einzelkaufpreis</th>", "<th class=\"r\">Unit purchase price</th>"),
+    ("<th class=\"r\">Kaufkosten</th>", "<th class=\"r\">Purchase cost</th>"),
+    ("<th>Börse</th>", "<th>Exchange</th>"),
+    ("Erzeugt mit SatSage aus lokal vorliegenden Wallet-/Cache-Daten.\n"
+     "TxIDs und Adressen sind vollständig angegeben. ",
+     "Generated with SatSage from locally available wallet/cache data.\n"
+     "TxIDs and addresses are given in full. "),
+    ("PDF: Im Browser „Drucken → Als PDF sichern“.",
+     "PDF: in the browser use “Print → Save as PDF”."),
+    ("<th>Währung</th>", "<th>Currency</th>"),
+    ("<th>On-Chain-Los</th>", "<th>On-chain lot</th>"),
+    ("<th>Kauf</th>", "<th>Purchase</th>"),
+    ("<th>Art</th>", "<th>Type</th>"),
+    ("<td>Kauf</td>", "<td>Purchase</td>"),
+    ("<td>Einzahlung ohne Kaufpreis</td>", "<td>Deposit without purchase price</td>"),
+    ("<td>Einzahlung</td>", "<td>Deposit</td>"),
+    ("Davon durch die Börsenhistorie erklärt: ",
+     "Explained by the exchange history: "),
+    (" BTC von ", " BTC of "),
     ("<strong>Keine Vorgänge in diesem Report.</strong><br>TxID passt nicht zum "
      "gewählten Steuerjahr, oder FiFo fand keine Lose im Cache. Bitte Jahr "
      "prüfen, Abfluss ankreuzen oder „Aktualisieren“.",

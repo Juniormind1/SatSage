@@ -328,5 +328,34 @@ class TestHerkunftsnetzApi(ApiTestBasis):
         self.assertEqual(status, 400)
 
 
+class TestBoerseAmFremdenEingang(unittest.TestCase):
+    def _netz(self, lose):
+        from core.boerse.overlay import BoerseKontext
+        overlay = BoerseKontext(None)
+        if lose:
+            overlay.setze(txid("f0"), 0, lose)
+        else:
+            overlay._geladen = True
+        return netz(baum(1000, [extern("e1", 1000, "01.01.2024 12:00:00")]), boerse=overlay)
+
+    def _los(self, art):
+        from core.boerse.fifo import BoerseLos
+        return BoerseLos(
+            sats=1000, zeit_ts=1_700_000_000, konto="k", boerse="Kraken",
+            kauf_art=art, einzelpreis_btc=None, waehrung="EUR", kosten=None,
+        )
+
+    def test_kauf_markiert_den_fremden_eingang(self):
+        fremd = next(v for v in self._netz((self._los("kauf"),))["vorfahren"] if v["typ"] == "fremd")
+        self.assertTrue(fremd.get("boerse"))
+
+    def test_ohne_kauf_bleibt_fremd(self):
+        for lose in ((), (self._los("btc_eingang"),)):
+            fremd = next(v for v in self._netz(lose)["vorfahren"] if v["typ"] == "fremd")
+            self.assertNotIn("boerse", fremd)
+        fremd = next(v for v in netz(baum(1000, [extern("e1", 1000, "01.01.2024 12:00:00")]))["vorfahren"] if v["typ"] == "fremd")
+        self.assertNotIn("boerse", fremd)
+
+
 if __name__ == "__main__":
     unittest.main()

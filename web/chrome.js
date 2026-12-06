@@ -463,6 +463,8 @@ async function start() {
     ladeSteuerjahr();
   });
   $("#steuer-uebernehmen").addEventListener("click", speichereSteuerEinstellungen);
+  const zuordnungBtn = $("#zuordnung-uebernehmen");
+  if (zuordnungBtn) zuordnungBtn.addEventListener("click", speichereZuordnungEinstellungen);
   const personBtn = $("#person-uebernehmen");
   if (personBtn) personBtn.addEventListener("click", speicherePersonEinstellungen);
   const berichtWalletBtn = $("#bericht-wallet-uebernehmen");
@@ -679,6 +681,16 @@ async function start() {
   $("#cache-leeren").addEventListener("click", () => setzeCacheLeerenBestaetigung(true));
   $("#cache-leeren-abbruch").addEventListener("click", () => setzeCacheLeerenBestaetigung(false));
   $("#cache-leeren-ok").addEventListener("click", leereGesamtenCache);
+  const zuordnungLeeren = $("#zuordnung-leeren");
+  if (zuordnungLeeren) {
+    zuordnungLeeren.addEventListener("click", () => setzeZuordnungLeerenBestaetigung(true));
+  }
+  const zuordnungAbbruch = $("#zuordnung-leeren-abbruch");
+  if (zuordnungAbbruch) {
+    zuordnungAbbruch.addEventListener("click", () => setzeZuordnungLeerenBestaetigung(false));
+  }
+  const zuordnungOk = $("#zuordnung-leeren-ok");
+  if (zuordnungOk) zuordnungOk.addEventListener("click", leereAlleZuordnungen);
   $("#mempool-speichern").addEventListener("click", speichereMempool);
   const managedMempoolSave = document.getElementById("mempool-speichern-managed");
   if (managedMempoolSave) managedMempoolSave.addEventListener("click", speichereMempool);
@@ -696,6 +708,8 @@ async function start() {
   if (boerseImport) boerseImport.addEventListener("click", starteBoersenCsvImport);
   const boerseDatei = $("#boerse-csv-datei");
   if (boerseDatei) boerseDatei.addEventListener("change", liesBoersenCsvDatei);
+  const boerseTrades = $("#boerse-csv-trades");
+  if (boerseTrades) boerseTrades.addEventListener("change", liesBoersenTradesDatei);
   $("#mempool-url").addEventListener("keydown", (e) => {
     if (e.key === "Enter") speichereMempool();
   });

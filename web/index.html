@@ -149,6 +149,50 @@
   </div>
 </div>
 
+<!-- Quanten-Karte, „PSBT“: Wallet- oder Adressweise umziehen. -->
+<div id="quanten-psbt-dialog" class="einrichtung" hidden>
+  <div class="einrichtung-karte" role="dialog" aria-modal="true"
+       aria-labelledby="quanten-psbt-titel">
+    <h1 id="quanten-psbt-titel" data-i18n="dialog.quantumPsbt.title">Rote UTXOs umziehen</h1>
+    <p data-i18n="dialog.quantumPsbt.body">
+      Alle roten UTXOs werden auf frische Adressen umgezogen, so dass sie anschließend grün wären. Soll Walletweise konsolidiert werden oder Adresseweise?
+    </p>
+    <div class="einrichtung-knoepfe">
+      <button type="button" id="quanten-psbt-walletweise" class="knopf"
+              data-i18n="dialog.quantumPsbt.wallet"
+              data-i18n-title="dialog.quantumPsbt.walletTitle"
+              title="Eine PSBT je Wallet mit allen roten UTXOs. Günstiger, verknüpft aber die UTXOs einer Wallet.">
+        Walletweise
+      </button>
+      <button type="button" id="quanten-psbt-adressweise" class="knopf knopf-primaer" autofocus
+              data-i18n="dialog.quantumPsbt.address"
+              data-i18n-title="dialog.quantumPsbt.addressTitle"
+              title="Eine PSBT je roter Adresse. Verknüpft nichts, was nicht schon verknüpft ist.">
+        Adressweise
+      </button>
+      <button type="button" id="quanten-psbt-cancel" class="knopf"
+              data-i18n="dialog.quantumPsbt.cancel">
+        Cancel
+      </button>
+    </div>
+  </div>
+</div>
+
+<!-- Quanten-Karte, „PSBT“: Ergebnis nach dem Speichern. -->
+<div id="quanten-psbt-ergebnis-dialog" class="einrichtung" hidden>
+  <div class="einrichtung-karte" role="dialog" aria-modal="true"
+       aria-labelledby="quanten-psbt-ergebnis-titel">
+    <h1 id="quanten-psbt-ergebnis-titel" data-i18n="dialog.quantumPsbtResult.title">PSBTs gespeichert</h1>
+    <p id="quanten-psbt-ergebnis-text" style="white-space: pre-line"></p>
+    <div class="einrichtung-knoepfe">
+      <button type="button" id="quanten-psbt-ergebnis-ok" class="knopf knopf-primaer" autofocus
+              data-i18n="common.ok">
+        OK
+      </button>
+    </div>
+  </div>
+</div>
+
 <!-- Herkunft, Historie, Klären: ohne Electrum kein Suchlauf. -->
 <div id="electrum-spur-dialog" class="einrichtung" hidden>
   <div class="einrichtung-karte" role="dialog" aria-modal="true"
@@ -686,7 +730,7 @@
           <div>
             <h1 data-i18n="tools.heading">Tools</h1>
             <p class="meta" data-i18n="tools.meta">
-              Vier getrennte Werkzeuge. Jedes startet erst auf Knopf oder Return.
+              Fünf getrennte Werkzeuge. Jedes startet erst auf Knopf oder Return.
             </p>
           </div>
         </div>
@@ -714,6 +758,69 @@
             <p id="tools-meine-ergebnis" class="tools-ergebnis" role="status"
                aria-live="polite" hidden></p>
           </div>
+        </div>
+
+        <div class="karte">
+          <div class="karte-kopf">
+            <span class="karte-titel" data-i18n="tools.quantumHeading">Quanten-Exposition: steht der Pubkey schon on-chain?</span>
+          </div>
+          <p class="meta tools-erklaerung" data-i18n="tools.quantumLead">
+            Ein Quantenrechner bricht die Signatur, sobald der Pubkey sichtbar ist.
+            P2PK und Taproot zeigen ihn ab Anlage. Bei P2PKH und nativem SegWit
+            stuft ein früherer Spend derselben Adresse im Verlauf den heutigen
+            UTXO auf „schon veröffentlicht“. Fehlt der Verlauf, heißt es
+            „nicht geprüft“. Quelle sind UTXO-Cache und Verlauf, ohne neue Netzabfrage.
+          </p>
+          <div class="tools-zeile tools-schatz-zeile">
+            <select id="tools-quanten-wallet" class="tools-eingabe"
+                    data-i18n-aria-label="tools.quantumWalletAria"
+                    aria-label="Wallet für die Bestandsprüfung"></select>
+            <button type="button" id="tools-quanten" class="knopf"
+                    data-i18n="tools.quantumBestand" data-i18n-title="tools.quantumBestandTitle"
+                    title="Zählt alle offenen UTXOs aus dem Cache und ordnet sie nach Expositionsstufe.">
+              Bestand prüfen
+            </button>
+            <button type="button" id="tools-quanten-klaeren" class="knopf"
+                    data-i18n="tools.quantumClarify" data-i18n-title="tools.quantumClarifyTitle"
+                    title="Fragt nur die Adressen der gelben Ausgänge ab. Nach jeder Adresse wechselt die Farbe.">
+              klären
+            </button>
+            <button type="button" id="tools-quanten-psbt" class="knopf"
+                    data-i18n="tools.quantumPsbt" data-i18n-title="tools.quantumPsbtTitle"
+                    title="Zieht alle roten UTXOs auf frische Adressen um und erzeugt dafür unsignierte PSBTs. Signiert und sendet nichts.">
+              PSBT
+            </button>
+            <button type="button" id="tools-quanten-abbruch" class="knopf" hidden
+                    data-i18n="tools.cacheCancel">
+              Abbrechen
+            </button>
+            <p id="tools-quanten-status" class="meta" hidden></p>
+          </div>
+          <ul id="tools-quanten-stufen" class="tools-schatz-liste tools-quanten-liste" hidden></ul>
+          <div class="tools-zeile">
+            <input type="text" id="tools-quanten-adresse" class="tools-eingabe mono"
+                   data-i18n-placeholder="tools.quantumAddressPlaceholder"
+                   data-i18n-aria-label="tools.quantumAddressAria"
+                   data-i18n-title="tools.quantumAddressFieldTitle"
+                   placeholder="Adresse einzeln prüfen"
+                   aria-label="Adresse auf Quanten-Exposition prüfen"
+                   title="Nur der Skript-Typ der Adresse: offen ab Anlage oder erst beim Ausgeben gefährdet. Keine Chain-Abfrage, kein Guthaben."
+                   autocomplete="off" spellcheck="false">
+            <button type="button" id="tools-quanten-einzel" class="knopf"
+                    data-i18n="tools.go" data-i18n-title="tools.quantumAddressTitle"
+                    title="Nur der Skript-Typ der Adresse. Keine Chain-Abfrage, kein Guthaben.">
+              Los
+            </button>
+            <p id="tools-quanten-einzel-ergebnis" class="tools-ergebnis" role="status"
+               aria-live="polite" hidden></p>
+          </div>
+          <p class="meta tools-erklaerung" data-i18n="tools.quantumGrenze">
+            P2SH und P2WSH bleiben „erst beim Ausgeben“, auch nach einem Spend.
+            P2PK ohne Adresse im Cache bleibt unklar. Adressen jenseits der
+            Suchlücke sieht die Karte nicht. Der Punkt ist rot, wenn der Pubkey
+            schon in der Chain steht, gelb, wenn der Verlauf nicht reicht, und
+            grün nur für „erst beim Ausgeben“ nach fertigem Verlauf.
+          </p>
         </div>
 
         <div class="karte">
@@ -1113,7 +1220,9 @@
             Pro Wallet oder alles auf einmal. Wallet-Alter (First-seen),
             Block-Header, Sanktionslisten und Adress-Labels bleiben — der
             nächste BIP-158-Scan startet am bekannten Wallet-Beginn, nicht
-            wieder bei SegWit. Nicht rückgängig.
+            wieder bei SegWit. Exchange-Zuordnungen lassen sich daneben
+            getrennt löschen; der Börsen-CSV und der Analyse-Cache bleiben
+            dabei stehen. Nicht rückgängig.
           </p>
           <div id="cache-wallets" class="gefahr-wallets"></div>
           <div class="karte-fuss">
@@ -1130,6 +1239,21 @@
             <button type="button" id="cache-leeren-abbruch" class="knopf" hidden
                     data-i18n="common.cancel" data-i18n-title="wallets.cacheClearCancelTitle"
                     title="Bricht das Löschen ab. Der Cache bleibt.">
+              Abbrechen
+            </button>
+            <button type="button" id="zuordnung-leeren" class="knopf knopf-gefahr"
+                    data-i18n="wallets.assignClearAll" data-i18n-title="wallets.assignClearAllTitle"
+                    title="Löscht jede gespeicherte Börsen-Zuordnung. Analyse-Cache, Wallet-Alter, Block-Header, Sanktionen, Labels und der Börsen-CSV bleiben. Nicht rückgängig.">
+              Alle Exchange-Zuordnungen löschen
+            </button>
+            <button type="button" id="zuordnung-leeren-ok" class="knopf knopf-gefahr" hidden
+                    data-i18n="wallets.assignClearReally" data-i18n-title="wallets.assignClearReallyTitle"
+                    title="Endgültig jede Exchange-Zuordnung löschen. Der Börsen-CSV bleibt.">
+              Wirklich alle Zuordnungen löschen
+            </button>
+            <button type="button" id="zuordnung-leeren-abbruch" class="knopf" hidden
+                    data-i18n="common.cancel" data-i18n-title="wallets.assignClearCancelTitle"
+                    title="Bricht das Löschen ab. Die Zuordnungen bleiben.">
               Abbrechen
             </button>
           </div>
@@ -1319,6 +1443,22 @@
                 Passwort setzen
               </button>
             </div>
+            <div id="app-touchid" class="feld app-touchid" hidden>
+              <span class="feld-titel" data-i18n="settings.touchid.title">Touch ID</span>
+              <p id="app-touchid-status" class="meta" data-i18n="settings.touchid.off">Aus. Nur auf diesem Mac, nur fürs Anmelden.</p>
+              <div class="knopf-zeile">
+                <button type="button" id="app-touchid-an" class="knopf knopf-klein"
+                        data-i18n="settings.touchid.enable"
+                        data-i18n-title="settings.touchid.enableTitle"
+                        title="Aktuelles Passwort eingeben, dann hier klicken. macOS fragt einmal den Fingerabdruck ab.">
+                  Touch ID aktivieren
+                </button>
+                <button type="button" id="app-touchid-aus" class="knopf knopf-klein" hidden
+                        data-i18n="settings.touchid.disable">
+                  Touch ID deaktivieren
+                </button>
+              </div>
+            </div>
             <p id="app-passwort-meldung" class="hinweis app-passwort-meldung" hidden></p>
           </div>
           <p class="meta steuer-einstellungen-hinweis" data-i18n="settings.password.hint">
@@ -1370,9 +1510,14 @@
                 <option value="aelteste" data-i18n="settings.deadlines.offensive">Offensiv (grüner Lot-Anteil)</option>
               </select>
             </label>
+            <label class="check-zeile" data-i18n-title="settings.deadlines.pnlTitle"
+                   title="Optional. Standard aus. Ohne diese Spalten bleibt der Börsenbeleg ein Herkunftsnachweis (Datum, Menge, Einzelkaufpreis je Los), ohne Gewinn oder Verlust zu saldieren.">
+              <input type="checkbox" id="steuer-boerse-pnl">
+              <span data-i18n="settings.deadlines.pnl">Gewinn und Verlust aus Börsenhistorie anzeigen</span>
+            </label>
             <button type="button" id="steuer-uebernehmen" class="knopf"
                     data-i18n="common.save" data-i18n-title="settings.deadlines.applyTitle"
-                    title="Schreibt Stichtag, Haltefrist und Anschaffungslesart in die .env. Das Steuerjahr rechnet danach damit.">
+                    title="Schreibt Stichtag, Haltefrist, Anschaffungslesart und die P&amp;L-Option in die .env. Das Steuerjahr rechnet danach damit.">
               Übernehmen
             </button>
           </div>
@@ -1393,6 +1538,65 @@
             Andere europäische Länder haben keinen vergleichbaren Cutoff.
           </p>
           <p class="meta steuer-einstellungen-hinweis" id="frist-onchain-hinweis" data-i18n="dialog.onchain.body">SatSage rekonstruiert aus der Blockchain, wann Sats diese Wallet-Adressen erreicht oder verlassen haben. Das ist ein On-Chain-Beleg, kein vollständiger Anschaffungsnachweis. Börsenhistorien, Kaufbelege, Kontoauszüge und ähnliche Unterlagen ersetzt das nicht — es kann sie nur ergänzen. Ob ein Stichtag oder eine Haltefrist greift, prüft nicht dieses Programm. Ob das Ausgeben grüner Sats tatsächlich steuerfrei ist, ist nicht abschließend geklärt. Niemand übernimmt eine Haftung, falls dennoch Steuern fällig werden.</p>
+        </div>
+
+        <div class="karte">
+          <div class="karte-kopf">
+            <span class="karte-titel" data-i18n="settings.assign.title">Zuordnung Auszahlung und Empfang</span>
+            <span class="karte-zusatz" data-i18n="settings.assign.zusatz">
+              Schwellen für Vorschläge; automatische Bestätigung standardmäßig aus
+            </span>
+          </div>
+          <div class="karte-fuss steuer-einstellungen">
+            <label class="feld">
+              <span class="feld-titel" data-i18n="settings.assign.windowBefore">Zeitfenster vorher (Stunden)</span>
+              <input type="number" id="zuordnung-fenster-vor" min="0" step="0.25" value="1">
+            </label>
+            <label class="feld">
+              <span class="feld-titel" data-i18n="settings.assign.windowAfter">Zeitfenster nachher (Stunden)</span>
+              <input type="number" id="zuordnung-fenster-nach" min="0" step="0.25" value="72">
+            </label>
+            <label class="feld">
+              <span class="feld-titel" data-i18n="settings.assign.maxDeltaSats">Max. Betragsabweichung (sats)</span>
+              <input type="number" id="zuordnung-max-delta-sats" min="0" step="1" value="0">
+            </label>
+            <label class="feld">
+              <span class="feld-titel" data-i18n="settings.assign.maxDeltaRel">Max. relative Abweichung (Prozent)</span>
+              <input type="number" id="zuordnung-max-delta-rel" min="0" step="0.001" value="0">
+            </label>
+            <label class="check-zeile" data-i18n-title="settings.assign.feeTitle"
+                   title="Wenn die Differenz genau der Börsengebühr entspricht, gilt der Betrag als passend.">
+              <input type="checkbox" id="zuordnung-gebuehr-toleranz">
+              <span data-i18n="settings.assign.fee">Gebühr als Toleranz zählen</span>
+            </label>
+            <label class="check-zeile" data-i18n-title="settings.assign.autoTitle"
+                   title="Standard aus. Bestätigt nur eindeutige Treffer, die alle strengen Kriterien erfüllen. Jederzeit ablehnbar.">
+              <input type="checkbox" id="zuordnung-auto">
+              <span data-i18n="settings.assign.auto">Eindeutige Treffer automatisch bestätigen</span>
+            </label>
+            <label class="check-zeile" data-i18n-title="settings.assign.autoAddrTitle"
+                   title="Für die automatische Bestätigung muss die Empfangsadresse zur Börsenbuchung passen.">
+              <input type="checkbox" id="zuordnung-auto-adresse" checked>
+              <span data-i18n="settings.assign.autoAddr">Automatisch nur bei Adresstreffer</span>
+            </label>
+            <label class="feld">
+              <span class="feld-titel" data-i18n="settings.assign.minGap">Mindestabstand zum zweitbesten (Sekunden)</span>
+              <input type="number" id="zuordnung-auto-min-abstand" min="0" step="1" value="0"
+                     data-i18n-title="settings.assign.minGapTitle"
+                     title="0 bedeutet: bei mehreren Kandidaten im Fenster nie automatisch bestätigen.">
+            </label>
+            <button type="button" id="zuordnung-uebernehmen" class="knopf"
+                    data-i18n="common.save" data-i18n-title="settings.assign.applyTitle"
+                    title="Schreibt die Schwellen in die .env. Vorschläge nutzen sie beim nächsten Aktualisieren.">
+              Übernehmen
+            </button>
+          </div>
+          <p class="meta steuer-einstellungen-hinweis" data-i18n="settings.assign.hint">
+            Vorgabe wie bisher: 1 Stunde vorher, 72 Stunden nachher, exakter Betrag.
+            Automatische Bestätigung ist aus. Eingeschaltet bestätigt SatSage nur
+            eindeutige Treffer; bei mehreren Kandidaten im Fenster nie. Solche
+            Zeilen sind als automatisch bestätigt gekennzeichnet und bleiben ablehnbar.
+          </p>
         </div>
 
         <div class="karte">
@@ -1750,12 +1954,16 @@
               Börsen-CSV importieren
             </button>
             <input type="file" id="boerse-csv-datei" accept=".csv,text/csv,text/plain" hidden>
+            <input type="file" id="boerse-csv-trades" accept=".csv,text/csv,text/plain" hidden>
           </div>
           <p class="meta" data-i18n="sources.exchangeMeta">
-            Deine Börsen-Historie anreichert Herkunft mit Klarnamen (z. B. „Börse · Kraken“).
-            Pro Börse eine Cache-Datei; nur On-Chain-Referenzen, keine Handelskurse.
+            Börsen-Historie oder Adressliste reichert Herkunft mit Klarnamen an (z. B. „Börse · Kraken“).
+            CSV mit Spalten oder reine Liste (bc1…, Legacy 1…, P2SH 3…). Pro Börse eine Cache-Datei; keine Handelskurse.
+            Börsen-Transaktionshistorien können nur an vollständige Herkunftshistorien angedockt werden.
           </p>
+          <div id="boerse-vorschau" class="boerse-vorschau" hidden></div>
           <div id="boerse-status"></div>
+          <div id="boerse-zuordnung"></div>
         </div>
 
         <div class="karte">
@@ -2046,7 +2254,7 @@
 <script src="/api.js?v=0.9.9-startoslogin"></script>
 <script src="/state.js?v=0.9.9-hostkeep"></script>
 <script src="/format.js?v=0.9.9-auge"></script>
-<script src="/app.js?v=0.9.9-qrnav"></script>
+<script src="/app.js?v=0.9.9-zuordnung-loeschen"></script>
 <script src="/mempool_links.js?v=0.9.9"></script>
 <script src="/views/pager.js?v=0.9.9"></script>
 <script src="/views/einstellungen.js?v=0.9.9-fifospend"></script>
@@ -2060,7 +2268,7 @@
 <script src="/views/herkunftsnetz.js?v=0.9.9-lottip"></script>
 <script src="/views/tools.js?v=0.9.9-schatz-index"></script>
 <script src="/chrome_nav.js?v=0.9.9-auge"></script>
-<script src="/chrome.js?v=0.9.9-auge"></script>
+<script src="/chrome.js?v=0.9.9-zuordnung-loeschen"></script>
 <script src="/boot.js?v=0.9.9"></script>
 </body>
 </html>

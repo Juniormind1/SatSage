@@ -1461,6 +1461,14 @@ function setzeWalletBestandtext(daten, wallet, seite = null) {
         : t("wallet.metaHistoryNoSpends"),
     );
   }
+  const staubN = Number(daten.staub_anzahl || 0);
+  if (staubN > 0) {
+    const verknuepftN = Number(daten.staub_verknuepft_anzahl || 0);
+    teile.push(
+      t("wallet.metaDust", { n: staubN })
+      + (verknuepftN > 0 ? ` · ${t("wallet.metaDustLinked", { n: verknuepftN })}` : ""),
+    );
+  }
   if (wallet) {
     teile.push(t("wallet.metaScript", {
       label: scriptTypLabel(wallet.script_type, wallet.script_type_label),
@@ -3678,6 +3686,19 @@ function zeichneAdressLotDonut(gruppe) {
   return punkt;
 }
 
+function staubPille(utxo) {
+  if (!utxo || !utxo.staub) return null;
+  const verknuepft = Boolean(utxo.staub_verknuepft);
+  const text = verknuepft
+    ? t("wallet.dustPillLinked")
+    : t("wallet.dustPill");
+  const marke = pille(verknuepft ? "krit" : "warn", text);
+  marke.title = verknuepft
+    ? t("wallet.dustPillLinkedTitle")
+    : t("wallet.dustPillTitle", { n: utxo.staub_gleiche || 0 });
+  return marke;
+}
+
 /** Unix-Sekunden für Kopf-Filter (Ausgabe bevorzugt, sonst Ankunft). */
 function utxoEreignisTs(utxo) {
   if (!utxo) return 0;
@@ -3714,6 +3735,10 @@ function utxoEreignisTs(utxo) {
 function kopfFilterLabelText(utxoOderGruppe) {
   if (!utxoOderGruppe || typeof utxoOderGruppe !== "object") return "";
   const teile = [];
+  if (utxoOderGruppe.staub) {
+    teile.push("Staub");
+    if (utxoOderGruppe.staub_verknuepft) teile.push("verknüpft");
+  }
   const mix = utxoOderGruppe.mix_arten
     || (utxoOderGruppe.utxos ? mixArtenDerGruppe(utxoOderGruppe) : []);
   for (const k of mix || []) {
@@ -3827,6 +3852,8 @@ function zeichneUtxoZeile(utxo) {
   if (utxo.flagged) {
     zeile.append(pille("krit", "gelistet"));
   }
+  const staubMarke = staubPille(utxo);
+  if (staubMarke) zeile.append(staubMarke);
 
   // Mempool: Ausgabe unterwegs (eigener Electrs).
   if (utxo.spending_pending && !utxo.spent && !utxo.spent_pending) {

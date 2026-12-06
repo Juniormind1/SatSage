@@ -9,6 +9,52 @@ Neue Einträge oben. Format angelehnt an [Keep a Changelog](https://keepachangel
 
 ## [Unveröffentlicht]
 
+## [1.0.3] — 2026-12-06
+
+- **Release 1.0.3 (Hot Release):** Versionsnummer auf 1.0.3. StartOS-Paket `1.0.3:0`; `1.0.2:0` bleibt im Versionsgraphen. Specter-Plugin 1.0.3. Die Quanten-Exposure-Anzeige ist auch im Mainnet getestet. Der PSBT-Umzug ist nur im Regtest getestet, nicht mit echten Wallets oder Hardware-Wallets.
+
+- **Tools · Quanten-Exposition · PSBT:** Neuer Knopf „PSBT“. Ein Dialog fragt „Walletweise“ oder „Adressweise“ (Standard) oder „Cancel“. Alle roten UTXOs ziehen auf frische Empfangsadressen (/0/*) derselben Wallet um. Eine PSBT je Wallet oder je roter Adresse, nie mehrere Wallets in einer PSBT, ein Output ohne Wechselgeld, nie Taproot als Ziel, RBF an, nLockTime = Blockhöhe. Ziele werden reserviert und nicht noch einmal vergeben. Staub (Umzugsgebühr über 0,1 %) und reine Taproot-Wallets werden gemeldet statt umgezogen, latente UTXOs nur gezählt. Ab mehr als 20 reservierten, unbenutzten Adressen warnt das Ergebnis vor dem Gap-Limit. Dateien heißen `<Wallet>_<n>.psbt` mit fortlaufender Nummer, mehrere kommen als ZIP. Signiert und sendet wird nichts. Regtest-Prüfer: `lab/regtest/scripts/verify_quanten_psbt.py` (Fall A adressweise, Fall B walletweise, signiert mit Electrum).
+
+- **Tools · Quanten-Exposition · Stufen:** Neue Stufe „latent“ (orange): mehrere UTXOs auf einer nie ausgegebenen Adresse, der erste Teil-Spend würde den Pubkey für den Rest offenlegen. Nach einem Spend sind auch P2SH (Nested SegWit, P2SH-Multisig) und P2WSH rot, weil Redeem- und Witness-Skript die Schlüssel offenlegen. Ist der Typ nicht sicher bestimmbar, bleibt es gelb.
+
+- **Tools · Quanten-Exposition · Liste:** Die Liste ist nach Adresse gruppiert: Kopfzeile mit Adresse, schlechtester Stufe, Summe, Anzahl UTXOs und Wallet, die UTXOs klappen darunter auf. Der Deckel von 500 zählt Adressgruppen. Bei „Adressweise“ entspricht eine Kopfzeile einer PSBT.
+
+- **Wallet-Historie · Staub:** Ein Empfang heißt „Staub“, wenn derselbe Betrag mindestens zwanzigmal in einer fremden Transaktion steht und das kein CoinJoin ist. „Staub verknüpft“ steht, wenn der Ausgang später zusammen mit einer anderen eigenen Adresse ausgegeben wurde. Die Marke erscheint nach dem nächsten Historie-Scan.
+
+- **Tools · Quanten-Exposition:** Neben „Bestand prüfen“ steht „klären“. Der Knopf fragt nur die Adressen der gelben Ausgänge ab, in der gewählten Wallet oder in allen. Nach jeder Adresse wechselt die Farbe in der Liste. Nach einem fertigen Verlauf bleibt „nicht geprüft“ nur an dem Ausgang, dessen Adresse nicht abgefragt wurde oder der im Verlauf fehlt. Die übrigen P2PKH- und P2WPKH-Ausgänge werden grün oder „schon veröffentlicht“. Eine fünfte Karte ordnet den offenen Bestand nach Quanten-Exposition. P2PK, bare Multisig und Taproot zeigen den Pubkey ab Anlage. Ein früherer Spend einer P2PKH- oder P2WPKH-Adresse im Verlauf stuft den heutigen UTXO auf „schon veröffentlicht“. Fehlt der Verlauf oder reicht er nicht, heißen diese UTXOs „nicht geprüft“. Der Punkt vor der Zeile ist rot, gelb oder grün. Quelle sind UTXO-Cache und Verlauf, ohne neue Netzabfrage. Adressen jenseits der Suchlücke sieht die Karte nicht.
+
+- **Herkunftsnetz:** Der Pfeil in der Ringmitte erscheint nur, wenn an diesem Output Käufe aus der Börsenhistorie hängen. Eine Zuordnung ohne Käufe und eine reine Einzahlung bleiben der gestrichelte Kreis eines externen Zuflusses. Der Tooltip heißt „Börsenkäufe - hier endet der Zweig“.
+
+- **Börsenhistorie · Zuordnung:** Die Meldung „Zuordnung läuft noch“ nennt die Zahl der schon entstandenen Zuweisungen. Am Ende steht dieselbe Zahl.
+
+- **Bericht Sat-Geschichte:** HTML und CSV zeigen Börsenkäufe, wenn eine bestätigte Auszahlung und die Tradehistorie einen Zufluss wenigstens zum Teil erklären. Datum, Menge und Einzelkaufpreis stehen als Börsenbeleg neben der On-Chain-Anschaffung. Ohne Börsenhistorie bleibt der Bericht wie bisher.
+
+- **Anmeldung · Touch ID (macOS, opt-in):** Auf einem Mac mit Touch ID lässt sich das Passwort beim Anmelden durch den Fingerabdruck ersetzen. Aktivieren geht nach dem Login (Häkchen auf der Anmeldeseite) oder in Einstellungen · Passwort, nur mit dem getippten Passwort. Das Passwortfeld bleibt immer da. Passwort ändern oder löschen, „Passwort vergessen“ und geänderte Fingerabdrücke schalten Touch ID ab. Nur am Mac selbst, nicht über das Netzwerk. Linux, Windows, StartOS und Umbrel ändern sich nicht. Der macOS-Build braucht dafür `swiftc` (Xcode Command Line Tools), sonst entsteht er ohne Touch ID. Diagnose steht in `logs/touchid.log`: nur Codes (LAError, Keychain-OSStatus, Gate, Dauer), nie das Passwort.
+
+- **Börsenhistorie · Zuordnung:** Auszahlungen können einem eigenen Empfang zugeordnet werden (exakte TxID automatisch, sonst Vorschlag über Adresse oder Betrag und Zeit). Der Abgleich liest auch bereits ausgegebene Empfänge aus dem Verlauf, nicht nur den heutigen UTXO-Bestand. Bestätigen und Ablehnen ändert nur die Erklärung. Datum, Grundlage und Farbe im Herkunftsbaum und im Steuerjahr bleiben unverändert. Der Lauf schreibt Zähler nach `logs/boerse.log` (keine TxIDs, keine Beträge). Fehlt im Verlauf die Blockzeit, wird sie aus der gespeicherten Blockhöhe nachgetragen.
+
+- **Börsenhistorie · Speicher v2:** Import schreibt Buchungen nach `<exchange_dir>/<slug>/` (jsonl). Re-Import ist idempotent, abweichender Inhalt wird Konflikt statt Überschreiben. Derselbe Datei-Hash gilt als schon importiert. v1-Beschriftungsdateien bleiben lesbar, bis sie bestätigt gelöscht werden. Die GUI zeigt vor dem Import eine Vorschau mit Zählern und Quarantäne. Quelldateinamen werden nicht gespeichert.
+
+- **Börsenhistorie · Strike:** Der Parser liest nur Account-Statements. Ein Lightning-Payment-Hash wird nicht als Chain-TxID gelesen, auch nicht im bisherigen Report-Import.
+
+- **Börsenhistorie · Coinbase:** Der Parser liest das Custom-Statement (Varianten 2019–2024+), überspringt die Präambel und lehnt andere Coinbase-Exporte ab. Testdaten sind synthetisch.
+
+- **Börsenhistorie · Kraken:** Der Parser liest Ledgers und optional Trades, paart über `refid` und nimmt den Kurs aus der Trades-Datei oder, fehlt sie, aus der Fiat-Gegenzeile (E9). Testdaten sind synthetisch.
+- **Datenschutz · Leak-Scan:** CSV-Köpfe dürfen außerdem in `core/boerse/` und `tests/test_boerse_*.py` wörtlich stehen.
+
+- **Börsenhistorie · Erkennung:** Der CSV-Kopf bestimmt Börse und Variante. Ein unbekannter Kopf wird abgelehnt, die Meldung nennt nur Spaltennamen.
+
+- **Börsenhistorie · Zahlen:** `core/boerse/` nimmt Beträge als Decimal und wandelt BTC exakt in Sats, ohne Float.
+
+- **Datenschutz · Leak-Scan:** CSV-Köpfe dürfen in `doc/boerse/` wörtlich stehen, Werte und IDs weiterhin nicht.
+- **Doku · Strike-Spec:** `doc/boerse/strike.md` beschreibt das Account-Statement (Spalten, Typen, Lightning vs. On-Chain). Nur Statements, kein Activity-Export.
+- **Doku · Coinbase-Spec:** `doc/boerse/coinbase.md` beschreibt das Custom-Statement (Varianten 2019–2024+, Präambel, Typen). Das Spaltenlayout ist nur sekundär belegt, ein unbekannter Kopf wird abgelehnt.
+- **Doku · Kraken-Spec:** `doc/boerse/kraken.md` beschreibt Ledgers und Trades (Spalten, Typen, Zeitzone, Quelle je Angabe). Unbekannte Formate werden nicht geraten.
+
+- **Datenschutz · Datenwurzel:** `SATSAGE_DATA_DIR` und `--data-dir` legen `.env`, Caches, Börsenimporte und Logs außerhalb des Repos. Ohne Angabe bleibt das bisherige Verhalten. Liegen die Daten im Git-Arbeitsbaum, warnt der Start (Entscheidung E13, änderbar). `--exchange-dir` und `--log-dir` setzen einzelne Verzeichnisse. Im Container liegen Börsenimporte und Logs jetzt mit auf dem Daten-Volume.
+- **Datenschutz · Leak-Scan:** `scripts/leak_scan.py` prüft gestagte und getrackte Dateien auf erweiterte Schlüssel, Mainnet-Adressen, Börsen-CSV-Köpfe, IBAN und E-Mail. Echte Exporte gehören nicht ins Repo. Synthetische Fixtures nur unter `tests/fixtures/boerse/` mit Herkunftsdatei. Ein Hook-Aufruf in `githooks/pre-commit` braucht noch Freigabe (S3).
+- **Nutzerprofil · Börsen-FIFO:** Für Börsentransaktionen, die nicht on-chain sind, darf SatSage aus dem CSV-Export einer Börse eine strikte FIFO-Kaufhistorie je Börsenkonto ableiten, zurück bis zum Kauf auf der Börse. On-Chain bleibt die Trace-Welt. Die Grenzen stehen in `doc/user-profile-ux.md`.
+
 ## [1.0.2] — 2026-11-22
 
 - **Release 1.0.2:** Versionsnummer auf 1.0.2. StartOS-Paket `1.0.2:0`; `1.0.1:0` bleibt im Versionsgraphen, damit Geräte von dort wandern. Specter-Plugin 1.0.2.

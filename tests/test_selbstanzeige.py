@@ -1,11 +1,17 @@
 """Bericht Sat-Geschichte (Modul selbstanzeige): FiFo und Auswahl."""
 from __future__ import annotations
 
+import tempfile
 import unittest
 from datetime import datetime
+from decimal import Decimal
+from pathlib import Path
 
 from core import selbstanzeige as sa
 from core import tax
+from core import trace_cache
+from core.boerse.fifo import BoerseLos
+from core.boerse.overlay import BoerseKontext
 
 
 def _recv(txid, vout, sats, ts, address="bc1qrecv", wallet_addr=None):
@@ -52,6 +58,7 @@ class TestFifo(unittest.TestCase):
         # Netto = 150000 - 10000 = 140000
         report = sa.auswerten(
             utxos, 2025, [spend], haltefrist_jahre=1, wallet=FakeWallet(),
+            boerse_kontext=False,
         )
         self.assertEqual(len(report["vorgaenge"]), 1)
         vg = report["vorgaenge"][0]
@@ -103,6 +110,7 @@ class TestFifo(unittest.TestCase):
         report = sa.auswerten(
             utxos, 2024, [], haltefrist_jahre=1, wallet=FakeWallet(),
             utxo_keys=[f"{offen}:0"],
+            boerse_kontext=False,
         )
         self.assertEqual(len(report["vorgaenge"]), 1)
         vg = report["vorgaenge"][0]
@@ -122,6 +130,7 @@ class TestFifo(unittest.TestCase):
         utxos = [_spent("55" * 32, 0, 10_000, t0, spend, t1, "bc1qa1")]
         report = sa.auswerten(
             utxos, 2025, [spend], haltefrist_jahre=1, wallet=FakeWallet(),
+            boerse_kontext=False,
         )
         html = sa.als_html(report).decode("utf-8")
         self.assertIn("Donald Duck", html)
@@ -135,6 +144,95 @@ class TestFifo(unittest.TestCase):
         self.assertIn("Donald Duck", csv_text)
         self.assertIn(spend, csv_text)
         self.assertIn("Börsenhistorien", csv_text)
+        self.assertIn("(keine Börsenbelege)", html)
+        self.assertNotIn("Börsenkauf", csv_text)
+
+    def _kauf(self, sats, ts, preis, kosten):
+        return BoerseLos(
+            sats=sats, zeit_ts=ts, konto="kraken", boerse="Kraken",
+            kauf_art="kauf", einzelpreis_btc=Decimal(preis),
+            waehrung="EUR", kosten=Decimal(kosten),
+        )
+
+    def test_boerse_kauf_im_html_und_csv(self):
+        t0 = int(datetime(2023, 1, 1).timestamp())
+        t1 = int(datetime(2025, 1, 2).timestamp())
+        kauf_ts = int(datetime(2020, 3, 4, 18, 30, 57).timestamp())
+        empfang = "11" * 32
+        spend = "ab" * 32
+        utxos = [_spent(empfang, 0, 100_000, t0, spend, t1, "bc1qa1")]
+        kontext = BoerseKontext()
+        kontext.setze(empfang, 0, (
+            self._kauf(60_000, kauf_ts, "50000", "30"),
+            self._kauf(40_000, kauf_ts + 86400, "60000", "24"),
+        ))
+        report = sa.auswerten(
+            utxos, 2025, [spend], haltefrist_jahre=1, wallet=FakeWallet(),
+            boerse_kontext=kontext,
+        )
+        los = report["vorgaenge"][0]["lose"][0]
+        self.assertEqual(los["anschaffung_datum"], "01.01.2023")
+        self.assertEqual(los["boerse_erklaert_sats"], 100_000)
+        self.assertEqual(len(los["boerse_lose"]), 2)
+        self.assertEqual(los["boerse_lose"][0]["datum"], "04.03.2020")
+        html = sa.als_html(report).decode("utf-8")
+        self.assertIn("Börsenkäufe", html)
+        self.assertIn("Einzelkaufpreis", html)
+        self.assertIn("04.03.2020", html)
+        self.assertIn("50000,00", html)
+        self.assertNotIn("(keine Börsenbelege)", html)
+        self.assertIn("Börsenbeleg", html)
+        csv_text = sa.als_csv(report).decode("utf-8")
+        self.assertIn("Börsenkauf", csv_text)
+        self.assertIn("Kauf", csv_text)
+        self.assertIn("60000,00", csv_text)
+        en = sa.als_html(report, lang="en").decode("utf-8")
+        self.assertIn("Exchange purchases", en)
+        self.assertIn("Unit purchase price", en)
+        self.assertIn("(no exchange records)", sa.als_html(
+            sa.auswerten(
+                utxos, 2025, [spend], haltefrist_jahre=1, wallet=FakeWallet(),
+                boerse_kontext=False,
+            ),
+            lang="en",
+        ).decode("utf-8"))
+
+    def test_boerse_teilweise_und_vorfahr(self):
+        t0 = int(datetime(2023, 1, 1).timestamp())
+        t1 = int(datetime(2025, 1, 2).timestamp())
+        kauf_ts = int(datetime(2021, 2, 23, 20, 26, 24).timestamp())
+        empfang = "22" * 32
+        vorfahr = "33" * 32
+        spend = "cd" * 32
+        utxos = [_spent(empfang, 2, 100_000, t0, spend, t1, "bc1qa1")]
+        kontext = BoerseKontext()
+        kontext.setze(vorfahr, 2, (self._kauf(40_000, kauf_ts, "38346.5", "15.34"),))
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = Path(tmp)
+            trace_cache.speichern(empfang, 2, {
+                "found": True,
+                "root": {
+                    "type": "utxo", "txid": empfang, "vout": 2,
+                    "amount_sats": 100_000,
+                },
+                "children": [{
+                    "type": "internal",
+                    "amount_sats": 100_000,
+                    "from_utxo": f"{vorfahr}:2",
+                    "children": [],
+                }],
+            }, cache)
+            report = sa.auswerten(
+                utxos, 2025, [spend], haltefrist_jahre=1, wallet=FakeWallet(),
+                immutable_cache_dir=cache, boerse_kontext=kontext,
+            )
+        los = report["vorgaenge"][0]["lose"][0]
+        self.assertEqual(los["anschaffung_datum"], "01.01.2023")
+        self.assertEqual(los["boerse_erklaert_sats"], 40_000)
+        self.assertEqual(los["boerse_lose"][0]["sats"], 40_000)
+        html = sa.als_html(report).decode("utf-8")
+        self.assertIn("0,00040000 BTC von 0,00100000 BTC", html)
+        self.assertIn("23.02.2021", html)
 
 
 class TestSpenderIndex(unittest.TestCase):

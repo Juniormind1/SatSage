@@ -274,7 +274,7 @@ class Eingang:
 class Ausgang:
     spk: bytes
     wert: int
-    rolle: str  # ziel | wechsel
+    rolle: str  # ziel | wechsel | empfang (eigene Empfangsadresse, PSBT-Umzug)
     #: (change, index) beim Wechselgeld.
     pfad: tuple[int, int] | None = None
     extra: dict = field(default_factory=dict)
@@ -352,10 +352,16 @@ def baue_psbt(
             herkunft.fingerprint, list(herkunft.pfad) + [e.change, e.index]
         )
     for scope, a in zip(psbt.outputs, reihe):
-        if a.rolle != "wechsel":
+        if a.rolle not in ("wechsel", "empfang"):
             continue
-        if not a.pfad or a.pfad[0] != 1:
-            raise PsbtFehler("Wechselgeld muss an eine interne Adresse (/1/*) gehen.")
+        # ``empfang``: Umzug auf eine frische eigene Empfangsadresse (/0/*).
+        kette = 1 if a.rolle == "wechsel" else 0
+        if not a.pfad or a.pfad[0] != kette:
+            raise PsbtFehler(
+                "Wechselgeld muss an eine interne Adresse (/1/*) gehen."
+                if kette == 1 else
+                "Der Umzug muss an eine Empfangsadresse (/0/*) gehen."
+            )
         if multisig is not None:
             abl = multisig.ableiten(a.pfad[0], a.pfad[1])
             if abl.spk.data != a.spk:

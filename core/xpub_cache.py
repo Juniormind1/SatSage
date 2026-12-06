@@ -1361,6 +1361,13 @@ def _merge_verlauf_eintraege(
                 bisher["spent_outputs"] = ziele
             if "spent_coinjoin" in eintrag:
                 bisher["spent_coinjoin"] = bool(eintrag.get("spent_coinjoin"))
+            if eintrag.get("spent_eingaenge"):
+                bisher["spent_eingaenge"] = list(eintrag["spent_eingaenge"])
+        for feld in (
+            "staub_gleiche", "staub_signatur", "staub_coinjoin", "staub_eingaenge",
+        ):
+            if feld in eintrag:
+                bisher[feld] = eintrag[feld]
         if not bisher.get("address") and eintrag.get("address"):
             bisher["address"] = eintrag["address"]
         status = bisher.setdefault("status", {})

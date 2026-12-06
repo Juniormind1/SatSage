@@ -192,6 +192,7 @@ NUTZER_JOB_KINDS = frozenset({
     "sanctions-check",
     "wallet_sync",  # Start-Aktualisierung — Nutzer soll „wird frisch“ sehen
     "export_adressen",  # Adressen nach Wallet-Export (Electrs-Batch)
+    "quanten_klaeren",  # nur Adressen gelber Quanten-Ausgänge
     "schatzsuche",  # scantxoutset jenseits des Suchfensters
     "cache_suche",  # UTXO- und Verlaufs-Cache aller Wallets
     "tx_beteiligung",  # Eine Tx: eigene Wallets in Inputs/Outputs
@@ -215,6 +216,7 @@ ELECTRUM_SERIAL_KINDS = frozenset({
     "wallet_sync",
     "export_adressen",
     "tx_beteiligung",
+    "quanten_klaeren",
 })
 
 

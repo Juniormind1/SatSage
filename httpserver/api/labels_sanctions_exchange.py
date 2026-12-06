@@ -116,6 +116,49 @@ def api_exchange_reports(state: AppState, query: dict) -> dict:
     return boerse.status(state.exchange_reports_dir)
 
 
+
+
+def api_exchange_reports_vorschau(state: AppState, payload: dict) -> dict:
+    """CSV erkennen und zählen, ohne zu speichern. Keine Dateinamen in der Antwort."""
+    from server import ApiError
+
+    from core import exchange_reports as boerse
+    from core.boerse.modell import FormatFehler
+
+    if not isinstance(payload, dict):
+        raise ApiError(400, "JSON-Objekt erwartet.")
+    csv_text = payload.get("csv")
+    if csv_text is None:
+        raise ApiError(400, "Feld „csv“ fehlt.")
+    if not isinstance(csv_text, str):
+        raise ApiError(400, "Feld „csv“ muss Text sein.")
+    if len(csv_text) > 40 * 1024 * 1024:
+        raise ApiError(400, "CSV zu groß (max. 40 MB).")
+    trades = payload.get("csv_trades")
+    if trades is not None and not isinstance(trades, str):
+        raise ApiError(400, "Feld „csv_trades“ muss Text sein.")
+    name = str(payload.get("name") or "").strip()
+    try:
+        return boerse.vorschau(
+            csv_text,
+            trades,
+            name=name,
+            cache_dir=state.exchange_reports_dir,
+        )
+    except FormatFehler as exc:
+        from core.log_redaktion import redigiere, spalten_anzeige
+        raise ApiError(400, redigiere(exc.grund) + (
+            (": " + ", ".join(spalten_anzeige(exc.spalten))) if exc.spalten else ""
+        )) from None
+    except boerse.ExchangeReportError as exc:
+        from core.log_redaktion import redigiere
+        raise ApiError(400, redigiere(str(exc))) from None
+    except Exception as exc:
+        from core.boerse import protokoll
+        protokoll.fehler("vorschau_fehler", exc)
+        raise
+
+
 def api_exchange_reports_import(state: AppState, payload: dict) -> dict:
     """
     Börsen-Transaktionsreport (CSV) einlesen.
@@ -142,6 +185,9 @@ def api_exchange_reports_import(state: AppState, payload: dict) -> dict:
         raise ApiError(400, "CSV zu groß (max. 40 MB).")
     dateiname = str(payload.get("filename") or "").strip()[:200]
     ersetzen = bool(payload.get("ersetzen"))
+    trades = payload.get("csv_trades")
+    if trades is not None and not isinstance(trades, str):
+        raise ApiError(400, "Feld „csv_trades“ muss Text sein.")
     try:
         ergebnis = boerse.importiere_csv(
             csv_text,
@@ -149,11 +195,19 @@ def api_exchange_reports_import(state: AppState, payload: dict) -> dict:
             filename=dateiname,
             cache_dir=state.exchange_reports_dir,
             ersetzen=ersetzen,
+            csv_trades=trades,
         )
     except boerse.ExchangeReportError as exc:
-        raise ApiError(400, str(exc)) from exc
+        from core.log_redaktion import redigiere
+        raise ApiError(400, redigiere(str(exc))) from None
     except OSError as exc:
-        raise ApiError(500, "Interner Serverfehler.") from exc
+        from core.boerse import protokoll
+        protokoll.fehler("import_fehler", exc, boerse=name)
+        raise ApiError(500, "Interner Serverfehler.") from None
+    except Exception as exc:
+        from core.boerse import protokoll
+        protokoll.fehler("import_fehler", exc, boerse=name)
+        raise
     ergebnis["status"] = boerse.status(state.exchange_reports_dir)
     return ergebnis
 
@@ -173,12 +227,226 @@ def api_exchange_reports_loesche(state: AppState, query: dict) -> dict:
     slug = str(query.get("slug") or "").strip()
     if not slug:
         raise ApiError(400, "Query „slug“ oder „all=1“ fehlt.")
-    ok = boerse.loesche(slug, state.exchange_reports_dir)
+    v1_auch = str(query.get("v1") or "").strip() in ("1", "true", "yes")
+    ok = boerse.loesche(slug, state.exchange_reports_dir, v1_auch=v1_auch)
     return {
         "geloescht": 1 if ok else 0,
         "slug": slug,
         "status": boerse.status(state.exchange_reports_dir),
     }
+
+
+
+
+def _zuordnungen_fuer_gui(state: AppState, slug: str, zuordnungen) -> list[dict]:
+    from core.boerse import speicher, zuordnung
+
+    wurzel = state.exchange_reports_dir
+    buchungen = speicher.lies_buchungen(slug, wurzel)
+    empfange = zuordnung.sammeln_empfaenge(state.cache_dir)
+    fn = None
+    ctx = getattr(state, "wallet_ctx", None)
+    if ctx is not None and hasattr(ctx, "resolve_address"):
+        fn = ctx.resolve_address
+    return zuordnung.anreichern_liste(zuordnungen, buchungen, empfange, wallet_fn=fn)
+
+
+def _schwellen_aus_state(state: AppState):
+    from core.boerse.schwellen import lese_zuordnung_einstellungen
+    try:
+        return lese_zuordnung_einstellungen(state.env().values())
+    except Exception:
+        return None
+
+
+def api_exchange_zuordnungen(state: AppState, query: dict) -> dict:
+    """Gespeicherte Zuordnungen (Erklärung). Optional gefiltert nach slug."""
+    from core.boerse import speicher
+    from core import exchange_reports as boerse
+
+    wurzel = state.exchange_reports_dir
+    slug = str(query.get("slug") or "").strip()
+    slugs = [boerse.slug_aus_name(slug)] if slug else speicher.v2_slugs(wurzel)
+    listen = []
+    for s in slugs:
+        zu = speicher.lies_zuordnungen(s, wurzel)
+        listen.append({
+            "slug": s,
+            "name": speicher.lies_quellen(s, wurzel).get("name") or s,
+            "zuordnungen": _zuordnungen_fuer_gui(state, s, zu),
+        })
+    return {"exchanges": listen}
+
+
+def _zuordnung_fns(state: AppState):
+    """Blockzeiten und Inputs: lokaler Header-Cache, sonst der eigene Electrs."""
+    from core.boerse.eingang import blockzeit_abruf, eingang_abruf
+    from core.xpub_cache import resolve_immutable_cache_dir
+
+    wurzel = resolve_immutable_cache_dir(utxo_cache_dir=state.cache_dir)
+    client = None
+    try:
+        from httpserver.empfang import _eigener_fulcrum_client
+        client = _eigener_fulcrum_client(state)
+    except Exception:
+        client = None
+    return blockzeit_abruf(wurzel, client), eingang_abruf(wurzel, client)
+
+
+def api_exchange_zuordnungen_fortschritt(state: AppState, query: dict) -> dict:
+    """Zahl der Zuweisungen im laufenden Vorschlags-Lauf. Keine Kennungen."""
+    del state, query
+    from core.boerse import zuordnung
+
+    return zuordnung.fortschritt_stand()
+
+
+def api_exchange_zuordnungen_vorschlagen(state: AppState, payload: dict) -> dict:
+    """Vorschläge neu rechnen. Bestätigt und abgelehnt bleiben erhalten."""
+    from server import ApiError
+    from core.boerse import speicher, zuordnung
+    from core import exchange_reports as boerse
+
+    if payload is None:
+        payload = {}
+    if not isinstance(payload, dict):
+        raise ApiError(400, "JSON-Objekt erwartet.")
+    wurzel = state.exchange_reports_dir
+    slug = str(payload.get("slug") or "").strip()
+    slugs = [boerse.slug_aus_name(slug)] if slug else speicher.v2_slugs(wurzel)
+    blockzeit_fn, tx_fn = _zuordnung_fns(state)
+    ergebnisse = []
+    zuordnung.fortschritt_starten()
+    try:
+        for s in slugs:
+            if not speicher.ist_v2(s, wurzel):
+                raise ApiError(404, "Keine importierten Buchungen für diese Börse.")
+            erg = zuordnung.aktualisiere_zuordnungen(
+                s, wurzel, state.cache_dir, schwellen=_schwellen_aus_state(state),
+                blockzeit_fn=blockzeit_fn, tx_fn=tx_fn,
+            )
+            # Anzeige-Felder nur in der API-Antwort, nicht in der gespeicherten Datei.
+            if isinstance(erg, dict) and "zuordnungen" in erg:
+                gespeichert = speicher.lies_zuordnungen(s, wurzel)
+                erg["zuordnungen"] = _zuordnungen_fuer_gui(state, s, gespeichert)
+            ergebnisse.append(erg)
+            zuordnung.fortschritt_setzen(
+                sum(len(e.get("zuordnungen") or []) for e in ergebnisse)
+            )
+    finally:
+        zuordnung.fortschritt_beenden()
+    return {"exchanges": ergebnisse}
+
+
+def api_exchange_zuordnung_setzen(state: AppState, payload: dict) -> dict:
+    """Eine Zuordnung bestätigen oder ablehnen."""
+    from server import ApiError
+    from core.boerse import speicher, zuordnung
+    from core import exchange_reports as boerse
+    import time
+
+    if not isinstance(payload, dict):
+        raise ApiError(400, "JSON-Objekt erwartet.")
+    slug = boerse.slug_aus_name(str(payload.get("slug") or "").strip())
+    ref = str(payload.get("auszahlung_ref") or payload.get("ref") or "").strip()
+    status = str(payload.get("status") or "").strip()
+    if not slug or not ref:
+        raise ApiError(400, "Felder „slug“ und „auszahlung_ref“ fehlen.")
+    if status not in {"bestaetigt", "abgelehnt"}:
+        raise ApiError(400, "Status muss bestätigt oder abgelehnt sein.")
+    wurzel = state.exchange_reports_dir
+    if not speicher.ist_v2(slug, wurzel):
+        raise ApiError(404, "Keine importierten Buchungen für diese Börse.")
+    try:
+        neu = zuordnung.setze_status(
+            speicher.lies_zuordnungen(slug, wurzel),
+            konto=str(payload.get("konto") or slug),
+            auszahlung_ref=ref,
+            status=status,
+            bestaetigt_ts=int(time.time()) if status == "bestaetigt" else None,
+            txid=payload.get("txid"),
+            vout=payload.get("vout"),
+            sats_onchain=payload.get("sats_onchain"),
+            methode=payload.get("methode"),
+        )
+    except ValueError as exc:
+        from core.log_redaktion import redigiere
+        raise ApiError(400, redigiere(str(exc))) from None
+    speicher.schreibe_zuordnungen(slug, wurzel, neu)
+    zuordnung._erklaerung_cache.clear()
+    return {"slug": slug, "zuordnungen": _zuordnungen_fuer_gui(state, slug, neu)}
+
+
+def api_exchange_zuordnungen_automatch(state: AppState, payload: dict) -> dict:
+    """Bestätigt Vorschläge, die satoshi-genau im Nachbarblock-Fenster liegen."""
+    from server import ApiError
+    from core.boerse import speicher, zuordnung
+    from core import exchange_reports as boerse
+    import time
+
+    if payload is None:
+        payload = {}
+    if not isinstance(payload, dict):
+        raise ApiError(400, "JSON-Objekt erwartet.")
+    wurzel = state.exchange_reports_dir
+    slug = str(payload.get("slug") or "").strip()
+    slugs = [boerse.slug_aus_name(slug)] if slug else speicher.v2_slugs(wurzel)
+    blockzeit_fn, tx_fn = _zuordnung_fns(state)
+    ergebnisse = []
+    for s in slugs:
+        if not speicher.ist_v2(s, wurzel):
+            raise ApiError(404, "Keine importierten Buchungen für diese Börse.")
+        zuordnung.aktualisiere_zuordnungen(
+            s, wurzel, state.cache_dir, schwellen=_schwellen_aus_state(state),
+            blockzeit_fn=blockzeit_fn, tx_fn=tx_fn,
+        )
+        buchungen = {b.ref: b for b in speicher.lies_buchungen(s, wurzel)}
+        aktuell = speicher.lies_zuordnungen(s, wurzel)
+        neu = list(aktuell)
+        n = 0
+        jetzt = int(time.time())
+        for z in list(neu):
+            buchung = buchungen.get(z.auszahlung_ref)
+            if not zuordnung.ist_sicher(z, buchung):
+                continue
+            neu = zuordnung.setze_status(
+                neu,
+                konto=z.konto,
+                auszahlung_ref=z.auszahlung_ref,
+                status="bestaetigt",
+                bestaetigt_ts=jetzt,
+                durch="automatch",
+                auto_grund=zuordnung.automatch_grund(z),
+            )
+            n += 1
+        speicher.schreibe_zuordnungen(s, wurzel, neu)
+        zuordnung._erklaerung_cache.clear()
+        ergebnisse.append({
+            "slug": s,
+            "bestaetigt": n,
+            "zuordnungen": _zuordnungen_fuer_gui(state, s, neu),
+        })
+    return {"exchanges": ergebnisse}
+
+
+def api_exchange_zuordnungen_loeschen(state: AppState, query: dict) -> dict:
+    """Zuordnungen löschen. Ohne ``wallet`` alle, sonst nur Empfänge dieses Caches.
+
+    Der Börsen-CSV und der Analyse-Cache bleiben. Kein Scan.
+    """
+    from server import ApiError
+    from core.boerse import zuordnung
+
+    kennung = str((query or {}).get("wallet") or "").strip()
+    if not kennung:
+        return zuordnung.loesche_zuordnungen(state.exchange_reports_dir, None)
+    try:
+        outpoints = zuordnung.outpoints_eines_wallets(state.cache_dir, kennung)
+    except ValueError as exc:
+        raise ApiError(400, "Wallet-Kennung ungültig.") from exc
+    erg = zuordnung.loesche_zuordnungen(state.exchange_reports_dir, outpoints)
+    erg["empfaenge"] = len(outpoints)
+    return erg
 
 
 def api_sanctions_import(state: AppState, payload: dict) -> dict:

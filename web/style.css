@@ -1288,6 +1288,13 @@ input[type="date"] { font-family: var(--mono); font-size: 11px; }
   text-align: left;
   width: 100%;
 }
+/* Touch ID (nur macOS): unter „Passwort setzen“, eigene Trennlinie. */
+.app-touchid {
+  border-top: 1px solid var(--linie);
+  padding-top: 10px;
+}
+.app-touchid[hidden] { display: none !important; }
+.app-touchid .meta { margin: 4px 0 0; }
 .geheim-zeile {
   position: relative;
   display: flex;
@@ -2340,6 +2347,23 @@ input[type="text"].fifo-ziel-fee.ungueltig {
   padding-left: 1.1rem;
 }
 .tools-schatz-liste li { margin: 0 0 6px; }
+.tools-quanten-liste { list-style: disc; }
+.tools-quanten-liste li::marker { color: var(--blass); }
+.tools-quanten-liste li.quanten-rot::marker { color: var(--krit); }
+.tools-quanten-liste li.quanten-orange::marker { color: #f08a24; }
+.tools-quanten-liste li.quanten-gelb::marker { color: var(--warn); }
+.tools-quanten-liste li.quanten-gruen::marker { color: var(--gut); }
+.tools-quanten-liste li.quanten-gruppe { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.2rem 0.75rem; }
+.tools-quanten-liste li.quanten-gruppe > details { flex: 1 1 auto; min-width: 0; }
+.tools-quanten-liste li.quanten-gruppe summary { cursor: pointer; }
+.tools-quanten-liste .quanten-sprung { font-size: 0.85rem; }
+.tools-quanten-unterliste { list-style: circle; margin: 0.25rem 0 0.25rem 1.1rem; padding: 0; }
+.tools-quanten-liste .ankunft-link { color: var(--text); }
+.tools-quanten-liste .ankunft-link:hover { color: var(--akzent); }
+.tools-ergebnis-quanten-rot { color: var(--krit); font-weight: 650; }
+.tools-ergebnis-quanten-orange { color: #f08a24; font-weight: 650; }
+.tools-ergebnis-quanten-gelb { color: var(--warn); font-weight: 650; }
+.tools-ergebnis-quanten-gruen { color: var(--gut); font-weight: 650; }
 .trace-fokus-leiste {
   display: flex;
   flex-wrap: wrap;
@@ -2842,6 +2866,26 @@ button.baum-knoten:hover { background: var(--flaeche-2); }
 }
 
 /* UTXO-Tabelle: Haltefrist-Gruppen (initial zugeklappt) */
+
+
+.boerse-zuordnung-zeile.boerse-auto {
+  border-left: 3px solid var(--gut, #2e7d32);
+  padding-left: 8px;
+}
+.boerse-zuordnung-text { display: inline; }
+
+body.zuordnung-laeuft,
+body.zuordnung-laeuft * {
+  cursor: wait !important;
+}
+
+tr.steuer-boerse-los-zeile td:first-child {
+  padding-left: 1.6em;
+}
+tr.steuer-boerse-los-zeile {
+  background: color-mix(in srgb, var(--flaeche, transparent) 70%, transparent);
+}
+
 .steuer-gruppe-kopf td {
   padding: 0;
   border-bottom: 1px solid var(--linie);
@@ -3374,6 +3418,33 @@ button.baum-knoten:hover { background: var(--flaeche-2); }
 .netz-knoten.netz-coinbase,
 .netz-knoten.netz-horizont,
 .netz-knoten.netz-luecke { border-style: dashed; }
+.netz-knoten.netz-boerse {
+  border-style: solid;
+  color: var(--netz);
+}
+.netz-knoten.netz-boerse.netz-vor-frist { color: var(--gut); }
+.netz-knoten.netz-boerse::before {
+  content: "";
+  position: absolute;
+  right: 50%;
+  top: 50%;
+  width: 16px;
+  height: 1.5px;
+  background: currentColor;
+  transform: translateY(-50%);
+}
+.netz-knoten.netz-boerse::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 0;
+  height: 0;
+  border-style: solid;
+  border-width: 3.5px 0 3.5px 6px;
+  border-color: transparent transparent transparent currentColor;
+  transform: translate(-100%, -50%);
+}
 .netz-knoten.netz-buendel {
   width: 15px; height: 15px; border-style: double; border-width: 4px;
 }
@@ -3667,3 +3738,6 @@ button.baum-knoten:hover { background: var(--flaeche-2); }
 .utxo-zeile.receive-pending-zeile {
   opacity: 0.95;
 }
+
+.boerse-vorschau { margin: 0.75rem 0; padding: 0.75rem; border: 1px solid var(--linie, #ccc); border-radius: 6px; }
+.boerse-vorschau .knopf-reihe { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.5rem; }

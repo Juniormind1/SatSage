@@ -100,6 +100,7 @@ async function ladeBoersenReports() {
   try {
     const stand = await api("/exchange-reports");
     zeichneBoersenReports(stand);
+    await ladeBoersenZuordnungen();
   } catch (fehler) {
     kasten.replaceChildren();
     kasten.append(hinweisZeile(t("common.loadFailed", { msg: fehler.message })));
@@ -132,13 +133,16 @@ function zeichneBoersenReports(stand) {
     zeile.className = "sanktions-zeile";
     zeile.append(pille("gut", e.name || e.slug || "?"));
     const text = document.createElement("span");
-    text.textContent = t("sources.exchangeLine", {
-      name: "",
-      addresses: formatZahl(e.addresses || 0),
-      txids: formatZahl(e.txids || 0),
-    }).replace(/^:\s*/, "").replace(/^\s+/, "");
-    // exchangeLine starts with {name}: — name already in pill
-    text.textContent = `${formatZahl(e.addresses || 0)} Adr. · ${formatZahl(e.txids || 0)} Tx`;
+    if (Number(e.fassung) === 2) {
+      text.textContent = t("sources.exchangeLineV2", {
+        buchungen: formatZahl(e.buchungen || 0),
+        quarantaene: formatZahl(e.quarantaene || 0),
+        addresses: formatZahl(e.addresses || 0),
+        txids: formatZahl(e.txids || 0),
+      });
+    } else {
+      text.textContent = `${formatZahl(e.addresses || 0)} Adr. · ${formatZahl(e.txids || 0)} Tx`;
+    }
     zeile.append(text);
     const knopf = document.createElement("button");
     knopf.type = "button";
@@ -149,6 +153,20 @@ function zeichneBoersenReports(stand) {
     knopf.addEventListener("click", () => verwerfeBoersenReport(e.slug));
     zeile.append(knopf);
     kasten.append(zeile);
+    if (e.v1_vorhanden && Number(e.fassung) === 2) {
+      const alt = document.createElement("div");
+      alt.className = "sanktions-zeile";
+      const hinweis = document.createElement("span");
+      hinweis.textContent = t("sources.exchangeV1Left");
+      alt.append(hinweis);
+      const v1 = document.createElement("button");
+      v1.type = "button";
+      v1.className = "stift knopf knopf-klein";
+      v1.textContent = t("sources.exchangeRemoveV1");
+      v1.addEventListener("click", () => verwerfeBoersenReport(e.slug, false, true));
+      alt.append(v1);
+      kasten.append(alt);
+    }
   }
   if (liste.length > 1) {
     const alle = document.createElement("button");
@@ -162,46 +180,194 @@ function zeichneBoersenReports(stand) {
   }
 }
 
+let _boerseCsv = "";
+let _boerseTrades = "";
+
 function starteBoersenCsvImport() {
   const feld = $("#boerse-csv-datei");
   if (feld) feld.click();
 }
 
-function liesBoersenCsvDatei(ereignis) {
+function starteBoersenTradesImport() {
+  const feld = $("#boerse-csv-trades");
+  if (feld) feld.click();
+}
+
+function _liesBoersenDatei(ereignis, art) {
   const datei = ereignis.target.files && ereignis.target.files[0];
   ereignis.target.value = "";
   if (!datei) return;
-  const name = window.prompt(t("sources.exchangePromptName"), "");
-  if (name == null) return;
-  const boerse = String(name || "").trim();
+  const leser = new FileReader();
+  leser.onload = async () => {
+    const text = String(leser.result || "");
+    if (art === "trades") _boerseTrades = text;
+    else _boerseCsv = text;
+    try {
+      await zeigeBoersenVorschau();
+    } catch (fehler) {
+      meldung(fehler.message, "krit");
+    }
+  };
+  leser.onerror = () => {
+    meldung(t("common.fileUnreadable"), "krit");
+  };
+  leser.readAsText(datei);
+}
+
+function liesBoersenCsvDatei(ereignis) {
+  _boerseTrades = "";
+  _liesBoersenDatei(ereignis, "ledgers");
+}
+
+function liesBoersenTradesDatei(ereignis) {
+  _liesBoersenDatei(ereignis, "trades");
+}
+
+function schliesseBoersenVorschau() {
+  _boerseCsv = "";
+  _boerseTrades = "";
+  const kasten = $("#boerse-vorschau");
+  if (!kasten) return;
+  kasten.hidden = true;
+  kasten.replaceChildren();
+}
+
+async function zeigeBoersenVorschau() {
+  const kasten = $("#boerse-vorschau");
+  if (!kasten || !_boerseCsv) return;
+  const nameFeldWert = (kasten.querySelector("#boerse-vorschau-name") || {}).value;
+  const daten = { csv: _boerseCsv };
+  if (_boerseTrades) daten.csv_trades = _boerseTrades;
+  if (nameFeldWert) daten.name = String(nameFeldWert).trim();
+  const vor = await api("/exchange-reports/vorschau", {
+    methode: "POST",
+    daten,
+    timeoutMs: 60_000,
+  });
+  kasten.hidden = false;
+  kasten.replaceChildren();
+  const titel = document.createElement("p");
+  titel.className = "meta";
+  if (vor.erkannt) {
+    titel.textContent = t("sources.exchangeRecognized", {
+      boerse: vor.boerse || "?",
+      variante: vor.variante || "?",
+    });
+  } else if (vor.v1) {
+    titel.textContent = t("sources.exchangeUnknownFormat", {
+      addresses: formatZahl(vor.addresses || 0),
+      txids: formatZahl(vor.txids || 0),
+    });
+  } else {
+    titel.textContent = t("sources.exchangeUnknownEmpty");
+  }
+  kasten.append(titel);
+  if (vor.erkannt) {
+    const counts = document.createElement("p");
+    counts.textContent = t("sources.exchangeCounts", {
+      buchungen: formatZahl(vor.buchungen || 0),
+      quarantaene: formatZahl((vor.quarantaene || []).length),
+    });
+    kasten.append(counts);
+    const arten = vor.nach_art || {};
+    const artText = Object.keys(arten).sort().map((k) => `${k} ${arten[k]}`).join(", ");
+    if (artText) {
+      const artP = document.createElement("p");
+      artP.className = "meta";
+      artP.textContent = t("sources.exchangeArtCounts", { arten: artText });
+      kasten.append(artP);
+    }
+    if ((vor.quarantaene || []).length) {
+      const liste = document.createElement("ul");
+      for (const q of vor.quarantaene) {
+        const li = document.createElement("li");
+        li.textContent = `${q.zeile}: ${q.grund}${q.roh_typ ? ` (${q.roh_typ})` : ""}`;
+        liste.append(li);
+      }
+      kasten.append(liste);
+    }
+    if ((vor.saldo_luecken || []).length) {
+      const luecke = document.createElement("p");
+      luecke.textContent = t("sources.exchangeSaldoLuecken", {
+        zeilen: (vor.saldo_luecken || []).join(", "),
+      });
+      kasten.append(luecke);
+    }
+    if (vor.schon_importiert) {
+      const schon = document.createElement("p");
+      schon.textContent = t("sources.exchangeAlready");
+      kasten.append(schon);
+    }
+  }
+  const label = document.createElement("label");
+  label.className = "feld";
+  const labText = document.createElement("span");
+  labText.className = "feld-titel";
+  labText.textContent = t("sources.exchangeNameLabel");
+  const name = document.createElement("input");
+  name.type = "text";
+  name.id = "boerse-vorschau-name";
+  name.value = String(nameFeldWert || vor.vorschlag_name || "").trim();
+  label.append(labText, name);
+  kasten.append(label);
+  const knoepfe = document.createElement("div");
+  knoepfe.className = "knopf-reihe";
+  if (vor.erkannt && vor.boerse === "kraken") {
+    const trades = document.createElement("button");
+    trades.type = "button";
+    trades.className = "knopf knopf-klein";
+    trades.textContent = t("sources.exchangeAddTrades");
+    trades.title = t("sources.exchangeTradesTitle");
+    trades.addEventListener("click", starteBoersenTradesImport);
+    knoepfe.append(trades);
+  }
+  const ok = document.createElement("button");
+  ok.type = "button";
+  ok.className = "knopf knopf-klein";
+  ok.id = "boerse-vorschau-import";
+  ok.textContent = t("sources.exchangeImportNow");
+  ok.disabled = !vor.erkannt && !vor.v1;
+  ok.addEventListener("click", () => importiereBoersenCsv(name.value));
+  const ab = document.createElement("button");
+  ab.type = "button";
+  ab.className = "knopf knopf-klein";
+  ab.textContent = t("sources.exchangeCancel");
+  ab.addEventListener("click", schliesseBoersenVorschau);
+  knoepfe.append(ok, ab);
+  kasten.append(knoepfe);
+}
+
+async function importiereBoersenCsv(nameRoh) {
+  const boerse = String(nameRoh || "").trim();
   if (!boerse) {
     meldung(t("sources.exchangePromptName"), "krit");
     return;
   }
-  logZeile(t("ui.hard.9ef8652c95", { name: datei.name, boerse }));
-  const leser = new FileReader();
-  leser.onload = async () => {
-    try {
-      const ergebnis = await api("/exchange-reports/import", {
-        methode: "POST",
-        daten: {
-          name: boerse,
-          csv: String(leser.result || ""),
-          filename: datei.name,
-          ersetzen: false,
-        },
-        timeoutMs: 120_000,
-      });
-      logZeile(
-        t("sources.exchangeImported", {
-          name: ergebnis.name || boerse,
-          addresses: formatZahl(ergebnis.imported_addresses || 0),
-          txids: formatZahl(ergebnis.imported_txids || 0),
-          btc: formatZahl(ergebnis.rows_btc || 0),
-          total: formatZahl(ergebnis.rows_total || 0),
-        }),
-        true,
-      );
+  if (!_boerseCsv) return;
+  try {
+    const daten = { name: boerse, csv: _boerseCsv, ersetzen: false };
+    if (_boerseTrades) daten.csv_trades = _boerseTrades;
+    const ergebnis = await api("/exchange-reports/import", {
+      methode: "POST",
+      daten,
+      timeoutMs: 120_000,
+    });
+    if (ergebnis && ergebnis.fassung === 2) {
+      logZeile(t("sources.exchangeImportedV2", {
+        name: ergebnis.name || boerse,
+        neu: formatZahl(ergebnis.neu || 0),
+        doppelt: formatZahl(ergebnis.doppelt || 0),
+        konflikte: formatZahl(ergebnis.konflikte || 0),
+        buchungen: formatZahl(ergebnis.buchungen || 0),
+      }), true);
+      meldung(t("sources.exchangeImportedV2", {
+        name: ergebnis.name || boerse,
+        neu: formatZahl(ergebnis.neu || 0),
+        doppelt: formatZahl(ergebnis.doppelt || 0),
+        konflikte: formatZahl(ergebnis.konflikte || 0),
+        buchungen: formatZahl(ergebnis.buchungen || 0),
+      }), "gut");
+    } else {
       meldung(
         t("sources.exchangeImported", {
           name: ergebnis.name || boerse,
@@ -212,24 +378,288 @@ function liesBoersenCsvDatei(ereignis) {
         }),
         "gut",
       );
-      await ladeBoersenReports();
-    } catch (fehler) {
-      logZeile(t("ui.hard.b55a184807", { msg: fehler.message }), true);
-      meldung(fehler.message, "krit");
     }
-  };
-  leser.onerror = () => {
-    logZeile(t("ui.hard.d7a4215402"), true);
-    meldung(t("common.fileUnreadable"), "krit");
-  };
-  leser.readAsText(datei);
+    schliesseBoersenVorschau();
+    await ladeBoersenReports();
+  } catch (fehler) {
+    meldung(fehler.message, "krit");
+  }
 }
 
-async function verwerfeBoersenReport(slug, alle = false) {
+async function verwerfeBoersenReport(slug, alle = false, v1Auch = false) {
   try {
-    const q = alle ? "all=1" : `slug=${encodeURIComponent(slug || "")}`;
+    const q = alle
+      ? "all=1"
+      : `slug=${encodeURIComponent(slug || "")}${v1Auch ? "&v1=1" : ""}`;
     await api(`/exchange-reports?${q}`, { methode: "DELETE" });
     await ladeBoersenReports();
+  } catch (fehler) {
+    meldung(fehler.message, "krit");
+  }
+}
+
+
+async function ladeBoersenZuordnungen() {
+  const kasten = $("#boerse-zuordnung");
+  if (!kasten) return;
+  try {
+    const stand = await api("/exchange-reports/zuordnungen");
+    zeichneBoersenZuordnungen(stand);
+  } catch (fehler) {
+    kasten.replaceChildren();
+    kasten.append(hinweisZeile(t("common.loadFailed", { msg: fehler.message })));
+  }
+}
+
+
+function boerseMethodeText(methode) {
+  const key = "sources.exchangeMethod." + String(methode || "");
+  const text = t(key);
+  return text !== key ? text : String(methode || "");
+}
+
+function boerseStatusText(z) {
+  if (z.status === "bestaetigt" && z.bestaetigt_durch === "auto") {
+    return t("sources.exchangeStatus.auto");
+  }
+  if (z.status === "bestaetigt" && z.bestaetigt_durch === "automatch") {
+    return t("sources.exchangeStatus.automatch");
+  }
+  if (z.status === "bestaetigt" && z.bestaetigt_durch === "txid_exakt") {
+    return t("sources.exchangeStatus.txid");
+  }
+  const key = "sources.exchangeStatus." + String(z.status || "");
+  const text = t(key);
+  return text !== key ? text : String(z.status || "");
+}
+
+function formatZeitabstand(s) {
+  if (s == null || s === "") return t("sources.exchangeNoTime");
+  const wert = Number(s);
+  if (!Number.isFinite(wert)) return t("sources.exchangeNoTime");
+  const abs = Math.abs(wert);
+  let dauer;
+  if (abs < 60) dauer = t("sources.exchangeSeconds", { n: String(Math.round(abs)) });
+  else if (abs < 3600) dauer = t("sources.exchangeMinutes", { n: String(Math.round(abs / 60)) });
+  else if (abs < 86400) {
+    const st = abs < 7200 ? (abs / 3600).toFixed(1).replace(".", ",") : String(Math.round(abs / 3600));
+    dauer = t("sources.exchangeHours", { n: st });
+  } else dauer = t("sources.exchangeDays", { n: String(Math.round(abs / 86400)) });
+  return wert >= 0
+    ? t("sources.exchangeLater", { time: dauer })
+    : t("sources.exchangeEarlier", { time: dauer });
+}
+
+function zeichneBoersenZuordnungText(e, z) {
+  const wrap = document.createElement("span");
+  const name = document.createElement("strong");
+  name.textContent = e.name || e.slug || "";
+  wrap.append(name);
+  const teile = [];
+  if (z.auszahlung_datum) teile.push(z.auszahlung_datum);
+  const sats = z.auszahlung_sats ?? z.sats_onchain;
+  if (sats != null) {
+    const btc = (Number(sats) / 1e8).toFixed(8).replace(/0+$/, "").replace(/\.$/, "").replace(".", ",");
+    teile.push(`${btc} BTC`);
+  }
+  if (teile.length) wrap.append(document.createTextNode(" · " + teile.join(" · ") + " · "));
+  else wrap.append(document.createTextNode(": "));
+
+  if (z.txid) {
+    const tx = document.createElement("span");
+    tx.className = "mono";
+    tx.textContent = z.txid_kurz || z.txid;
+    if (typeof macheKopierbar === "function") macheKopierbar(tx, z.txid, "TxID");
+    else tx.title = z.txid;
+    wrap.append(tx);
+  }
+  if (z.wallet) wrap.append(document.createTextNode(` (${z.wallet})`));
+  const meta = [];
+  if (z.zeitabstand_s != null) meta.push(formatZeitabstand(z.zeitabstand_s));
+  if (z.betrag_delta_sats != null) {
+    const geb = z.gebuehr_sats ? t("sources.exchangeFee", { sats: String(z.gebuehr_sats) }) : "";
+    meta.push(t("sources.exchangeDelta", { sats: String(z.betrag_delta_sats), fee: geb }));
+  }
+  meta.push(boerseMethodeText(z.methode));
+  if (z.blockfenster === true) meta.push(t("sources.exchangeOneBlock"));
+  if (z.eingang === "kette") meta.push(t("sources.exchangeSameSender"));
+  meta.push(boerseStatusText(z));
+  if (z.auto_grund && z.bestaetigt_durch === "auto") {
+    const gkey = "sources.exchangeAutoGrund." + z.auto_grund;
+    const g = t(gkey);
+    meta.push(g !== gkey ? g : z.auto_grund);
+  }
+  wrap.append(document.createTextNode(" · " + meta.filter(Boolean).join(" · ")));
+  return wrap;
+}
+
+let zuordnungLaeuft = false;
+let zuordnungSicher = 0;
+
+function setzeZuordnungWarten(an) {
+  document.body.classList.toggle("zuordnung-laeuft", Boolean(an));
+  const auffrischen = document.getElementById("boerse-zuordnung-refresh");
+  const automatch = document.getElementById("boerse-zuordnung-automatch");
+  if (auffrischen) auffrischen.disabled = Boolean(an);
+  if (automatch) automatch.disabled = Boolean(an) || zuordnungSicher === 0;
+}
+
+async function mitZuordnungLauf(startText, taktText, arbeit, endeText, optionen = {}) {
+  if (zuordnungLaeuft) return;
+  zuordnungLaeuft = true;
+  setzeZuordnungWarten(true);
+  logZeile(startText);
+  const beginn = Date.now();
+  const takt = window.setInterval(async () => {
+    const sek = Math.max(10, Math.round((Date.now() - beginn) / 1000));
+    let zuweisungen = null;
+    if (optionen.zuweisungen) {
+      try {
+        const stand = await api("/exchange-reports/zuordnungen/fortschritt", { timeoutMs: 4000 });
+        if (stand && typeof stand.zuweisungen === "number") zuweisungen = stand.zuweisungen;
+      } catch (_) { /* Sekunden bleiben, die Zahl fehlt in dieser Zeile */ }
+    }
+    logZeile(taktText(sek, zuweisungen));
+  }, 10_000);
+  try {
+    const erg = await arbeit();
+    window.clearInterval(takt);
+    const text = typeof endeText === "function" ? endeText(erg) : endeText;
+    if (text) logZeile(text);
+  } catch (fehler) {
+    window.clearInterval(takt);
+    const msg = fehler?.message || String(fehler);
+    logZeile(`Zuordnung fehlgeschlagen: ${msg}`, true);
+    meldung(msg, "krit");
+  } finally {
+    window.clearInterval(takt);
+    zuordnungLaeuft = false;
+    setzeZuordnungWarten(false);
+  }
+}
+
+function zeichneBoersenZuordnungen(stand) {
+  const kasten = $("#boerse-zuordnung");
+  if (!kasten) return;
+  kasten.replaceChildren();
+  const listen = stand?.exchanges || [];
+  const titel = document.createElement("p");
+  titel.className = "feld-titel";
+  titel.textContent = t("sources.exchangeAssignTitle");
+  kasten.append(titel);
+  const auffrischen = document.createElement("button");
+  auffrischen.type = "button";
+  auffrischen.className = "knopf knopf-klein";
+  auffrischen.id = "boerse-zuordnung-refresh";
+  auffrischen.textContent = t("sources.exchangeAssignRefresh");
+  auffrischen.disabled = zuordnungLaeuft;
+  auffrischen.addEventListener("click", aktualisiereBoersenZuordnungen);
+  const sicher = listen.reduce(
+    (n, e) => n + (e.zuordnungen || []).filter((z) => z.sicher).length,
+    0,
+  );
+  zuordnungSicher = sicher;
+  const automatch = document.createElement("button");
+  automatch.type = "button";
+  automatch.className = "knopf knopf-klein";
+  automatch.id = "boerse-zuordnung-automatch";
+  automatch.disabled = zuordnungLaeuft || sicher === 0;
+  automatch.title = t("sources.exchangeAutomatchTitle");
+  automatch.textContent = sicher
+    ? t("sources.exchangeAutomatchCount", { anzahl: formatZahl(sicher) })
+    : t("sources.exchangeAutomatch");
+  automatch.addEventListener("click", automatchBoersenZuordnungen);
+  kasten.append(auffrischen, automatch);
+  let irgendwelche = false;
+  for (const e of listen) {
+    for (const z of e.zuordnungen || []) {
+      irgendwelche = true;
+      const zeile = document.createElement("div");
+      zeile.className = "sanktions-zeile boerse-zuordnung-zeile";
+      if (z.bestaetigt_durch === "auto") zeile.classList.add("boerse-auto");
+      const text = document.createElement("span");
+      text.className = "boerse-zuordnung-text";
+      text.append(zeichneBoersenZuordnungText(e, z));
+      zeile.append(text);
+      if (z.status === "vorschlag") {
+        const ok = document.createElement("button");
+        ok.type = "button";
+        ok.className = "knopf knopf-klein";
+        ok.textContent = t("sources.exchangeConfirm");
+        ok.addEventListener("click", () => setzeBoersenZuordnung(e.slug, z, "bestaetigt"));
+        const nein = document.createElement("button");
+        nein.type = "button";
+        nein.className = "knopf knopf-klein";
+        nein.textContent = t("sources.exchangeReject");
+        nein.addEventListener("click", () => setzeBoersenZuordnung(e.slug, z, "abgelehnt"));
+        zeile.append(ok, nein);
+      } else if (z.status === "bestaetigt") {
+        const nein = document.createElement("button");
+        nein.type = "button";
+        nein.className = "knopf knopf-klein";
+        nein.textContent = t("sources.exchangeReject");
+        nein.addEventListener("click", () => setzeBoersenZuordnung(e.slug, z, "abgelehnt"));
+        zeile.append(nein);
+      }
+      kasten.append(zeile);
+    }
+  }
+  if (!irgendwelche) {
+    kasten.append(hinweisZeile(t("sources.exchangeAssignNone")));
+  }
+}
+
+async function aktualisiereBoersenZuordnungen() {
+  await mitZuordnungLauf("Zuordnung startet…", (sek, n) => (
+    typeof n === "number"
+      ? `Zuordnung läuft noch, ${sek} s… · ${formatZahl(n)} Zuweisungen`
+      : `Zuordnung läuft noch, ${sek} s…`
+  ), async () => {
+    const erg = await api("/exchange-reports/zuordnungen/vorschlagen", {
+      methode: "POST",
+      daten: {},
+      timeoutMs: 120_000,
+    });
+    const luecken = (erg.exchanges || []).reduce((n, e) => n + (e.luecken || []).length, 0);
+    const hop = (erg.exchanges || []).reduce((n, e) => n + (e.kein_hop || []).length, 0);
+    const n = (erg.exchanges || []).reduce((s, e) => s + ((e.zuordnungen || []).length), 0);
+    if (luecken) meldung(t("sources.exchangeLuecken", { anzahl: formatZahl(luecken) }), "info");
+    if (hop) meldung(t("sources.exchangeKeinHop", { anzahl: formatZahl(hop) }), "info");
+    await ladeBoersenZuordnungen();
+    return n;
+  }, (n) => `Zuordnung fertig: ${formatZahl(n || 0)} Zuweisungen.`, { zuweisungen: true });
+}
+
+async function automatchBoersenZuordnungen() {
+  await mitZuordnungLauf("Automatch startet…", (sek) => `Automatch läuft noch, ${sek} s…`, async () => {
+    const erg = await api("/exchange-reports/zuordnungen/automatch", {
+      methode: "POST",
+      daten: {},
+      timeoutMs: 120_000,
+    });
+    const n = (erg.exchanges || []).reduce((s, e) => s + Number(e.bestaetigt || 0), 0);
+    meldung(t("sources.exchangeAutomatchDone", { anzahl: formatZahl(n) }), n ? "gut" : "info");
+    await ladeBoersenZuordnungen();
+    return n;
+  }, (n) => `Automatch fertig: ${formatZahl(n || 0)} bestätigt.`);
+}
+
+async function setzeBoersenZuordnung(slug, z, status) {
+  try {
+    await api("/exchange-reports/zuordnungen", {
+      methode: "POST",
+      daten: {
+        slug,
+        konto: z.konto,
+        auszahlung_ref: z.auszahlung_ref,
+        status,
+        txid: z.txid,
+        vout: z.vout,
+        sats_onchain: z.sats_onchain,
+        methode: z.methode,
+      },
+    });
+    await ladeBoersenZuordnungen();
   } catch (fehler) {
     meldung(fehler.message, "krit");
   }

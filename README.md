@@ -9,6 +9,22 @@
 
 <p align="center"><a href="README.en.md">🇬🇧 English version</a></p>
 
+## Neu in 1.0.3: Quanten-Exposure
+
+Die Karte **Quanten-Exposure** unter „Tools“ zeigt, welche deiner UTXOs für einen künftigen Quantenrechner angreifbar sind, weil ihr öffentlicher Schlüssel schon sichtbar ist:
+
+- **rot:** Pubkey ist sichtbar (Taproot und P2PK ab Anlage, sonst nach einem früheren Spend derselben Adresse, auch bei Nested SegWit und P2WSH-Multisig).
+- **orange, latent:** mehrere UTXOs auf einer nie ausgegebenen Adresse. Der erste Teil-Spend würde den Schlüssel für den Rest offenlegen.
+- **gelb:** der Verlauf reicht nicht, „klären“ holt ihn nach.
+- **grün:** erst beim Ausgeben gefährdet.
+
+Alles läuft lokal und fragt zuerst deinen eigenen Node, es gehen keine Adressen oder xpubs an Fremdserver. Die Liste ist nach Adresse gruppiert.
+
+Der Knopf **PSBT** zieht alle roten UTXOs auf frische Adressen derselben Wallet um: **adressweise** (eine PSBT je roter Adresse) oder **walletweise** (eine PSBT je Wallet). Es entstehen unsignierte PSBTs mit RBF, ohne Wechselgeld und nie auf Taproot. Signiert und gesendet wird in deiner Wallet oder Hardware-Wallet, am besten zeitlich versetzt.
+
+> **Die Quanten-Exposure-Anzeige ist auch im Mainnet getestet. Hot Release wegen Dringlichkeit: Der PSBT-Umzug ist nur im Regtest getestet, nicht mit echten Wallets oder Hardware-Wallets.** Bitte jede PSBT vor dem Signieren prüfen und zuerst mit einem kleinen Betrag testen.
+
+
 https://github.com/user-attachments/assets/4078fbfa-0516-4372-8001-ff06609d5f5e
 
 <p align="center">
@@ -369,6 +385,7 @@ Production-Binaries von Specter laden fremde Extensions **nicht** aus dem CWD; d
 - **XPUBs** erlauben das Ableiten aller Wallet-Adressen — behandle sie wie sensible Daten.
 - **Wallet-Namen** in `.env`, `utxo_cache/` und `immutable_cache/` können persönliche Bezeichnungen enthalten — nicht committen oder in Screenshots zeigen.
 - **`.env`-Scramble:** `.env` ist mit Passwort at rest verschlüsselt. Caches und Exporte sind Klartext — wer die mit schützen will, legt das SatSage-Verzeichnis auf eine verschlüsselte Volume (System-FDE und/oder VeraCrypt) und beendet SatSage, bevor die Volume wieder zu geht.
+- **Touch ID (nur macOS, opt-in):** Nach einem Login mit Passwort lässt sich Touch ID für diesen Mac aktivieren. SatSage legt dann eine Kopie des Passworts im Login-Schlüsselbund ab (dateibasiert, nicht synchronisiert). Das kleine Hilfsprogramm `satsage-touchid` gibt sie erst nach dem Fingerabdruck heraus. Der Server prüft sie wie ein getipptes Passwort. Das Passwortfeld bleibt immer da. Passwort ändern oder löschen, „Passwort vergessen“ und geänderte Fingerabdrücke schalten Touch ID ab. Grenze: Die Kopie schützt die Zugriffsliste des Schlüsselbunds, keine Secure-Enclave-Sperre. Nur am Mac selbst (Loopback), nicht über das Netzwerk.
 - Nutze das Tool lokal; teile keine XPUBs in Issues oder Screenshots.
 - **Fulcrum (öffentliche Onions/Clearnet):** Rotation mildert Einzelserver-Risiko — Privatsphäre „mäßig“.
 - **Eigener Node (BIP-158 / eigener Fulcrum):** beste Option — Privatsphäre „hoch“.

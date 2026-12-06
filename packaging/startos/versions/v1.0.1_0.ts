@@ -1,6 +1,6 @@
 import { VersionInfo } from '@start9labs/start-sdk'
 
-/** Release 1.0.1. Bleibt im Graph, damit Geräte von dort nach 1.0.2 wandern. */
+/** Release 1.0.1. Bleibt im Graph, damit Geräte von dort nach 1.0.3 wandern. */
 export const v_1_0_1_0 = VersionInfo.of({
   version: '1.0.1:0',
   releaseNotes: {

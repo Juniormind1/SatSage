@@ -90,6 +90,12 @@ HINWEIS_HYPOTHESE = (
     "nur eine Durchrechnung der Haltedauer."
 )
 
+HINWEIS_BOERSE = (
+    "Börsenbeleg: bestätigte Auszahlungen sind per FIFO je Börsenkonto bis "
+    "zum Kauf oder zur Einzahlung zurückgerechnet. Die On-Chain-Anschaffung "
+    "bleibt stehen. Wo die Historie nicht reicht, bleibt der Rest nur on-chain."
+)
+
 
 def hypothese_stichtag(jahr: int, *, jetzt: datetime | None = None) -> datetime:
     """Fiktive Veräußerungszeit für offene UTXOs."""
@@ -699,6 +705,101 @@ def _vorgang_aus_hypothese_utxo(
     }
 
 
+def _boerse_kontext(explizit):
+    """Gespeicherte Börsenimporte, oder None wenn keine Historie da ist.
+
+    ``False`` lädt nichts. Ein übergebenes Objekt wird unverändert genutzt.
+    """
+    if explizit is False:
+        return None
+    if explizit is not None:
+        return explizit
+    try:
+        from core.boerse import speicher
+        from core.boerse.overlay import BoerseKontext
+        from core.paths import exchange_dir
+
+        wurzel = exchange_dir()
+        if not speicher.v2_slugs(wurzel):
+            return None
+        kontext = BoerseKontext(wurzel)
+        kontext.lade()
+        return kontext
+    except Exception:
+        return None
+
+
+def _spur_baum(txid: str, vout: int, cache: Path | None):
+    if cache is None or not txid:
+        return None
+    try:
+        from core import trace_cache
+
+        geladen = trace_cache.laden(txid, int(vout), cache)
+    except (OSError, ValueError, TypeError):
+        return None
+    baum = (geladen or {}).get("baum") or {}
+    if not baum.get("found") or not baum.get("root"):
+        return None
+    return baum
+
+
+def _haenge_boerse_belege(
+    vorgaenge: list[dict],
+    *,
+    cache: Path | None,
+    haltefrist_jahre: int,
+    kontext,
+) -> bool:
+    """Hängt Kaufzeilen an On-Chain-Lose. On-Chain-Felder bleiben."""
+    if kontext is None:
+        return False
+    from core.boerse.bericht import los_als_zeile, lose_fuer_empfang
+
+    getroffen = False
+    for vg in vorgaenge:
+        try:
+            bezug = datetime.strptime(
+                f"{vg.get('abgang_datum')} {vg.get('abgang_zeit')}",
+                "%d.%m.%Y %H:%M:%S",
+            )
+        except (TypeError, ValueError):
+            continue
+        for los in vg.get("lose") or []:
+            txid = str(los.get("lot_txid") or "")
+            try:
+                vout = int(los.get("lot_vout") or 0)
+                sats = int(los.get("sats") or 0)
+            except (TypeError, ValueError):
+                continue
+            try:
+                direkt = kontext.lose_fuer_outpoint(txid, vout)
+            except Exception:
+                direkt = ()
+            baum = None if direkt else _spur_baum(txid, vout, cache)
+            try:
+                roh = lose_fuer_empfang(txid, vout, sats, kontext, baum=baum)
+            except Exception:
+                roh = ()
+            if not roh:
+                continue
+            zeilen = [
+                los_als_zeile(
+                    eintrag,
+                    bezug=bezug,
+                    haltefrist_jahre=haltefrist_jahre,
+                    stichtag=None,
+                    pnl=False,
+                    kurs_am=None,
+                )
+                for eintrag in roh
+            ]
+            los["boerse_lose"] = zeilen
+            los["boerse_erklaert_sats"] = sum(int(z["sats"]) for z in zeilen)
+            getroffen = True
+    return getroffen
+
+
 def auswerten(
     utxos: list[dict],
     jahr: int,
@@ -709,6 +810,7 @@ def auswerten(
     wallet=None,
     immutable_cache_dir: Path | None = None,
     utxo_keys: list[str] | None = None,
+    boerse_kontext=None,
 ) -> dict:
     """
     Report für markierte Abfluss-TxIDs und/oder Hypothese-UTXOs.
@@ -818,6 +920,14 @@ def auswerten(
     if luecken:
         hinweise.extend(luecken)
 
+    if _haenge_boerse_belege(
+        vorgaenge,
+        cache=immutable_cache_dir,
+        haltefrist_jahre=haltefrist_jahre,
+        kontext=_boerse_kontext(boerse_kontext),
+    ):
+        hinweise.append(HINWEIS_BOERSE)
+
     methode = "FiFo (walletbezogen)"
     if hypothese_keys and gewaehlt:
         methode = "FiFo (Abflüsse) + Hypothese offene UTXOs"
@@ -853,6 +963,40 @@ def _wallet_namen_im_report(report: dict) -> list[str]:
         for inp in vg.get("inputs") or []:
             namen.append(inp.get("wallet") or "")
     return namen
+
+
+def _hat_boerse(report: dict) -> bool:
+    return any(
+        los.get("boerse_lose")
+        for vg in report.get("vorgaenge") or []
+        for los in vg.get("lose") or []
+    )
+
+
+def _fiat_de(wert: object) -> str:
+    if wert is None or wert == "":
+        return ""
+    return str(wert).replace(".", ",")
+
+
+def _boerse_art(zeile: dict) -> str:
+    if zeile.get("hinweis") == "einzahlung_ohne_kaufpreis":
+        return "Einzahlung ohne Kaufpreis"
+    art = zeile.get("kauf_art")
+    if art == "kauf":
+        return "Kauf"
+    if art == "btc_eingang":
+        return "Einzahlung"
+    return str(art or "")
+
+
+def _deckungstext(los: dict) -> str:
+    erklaert = int(los.get("boerse_erklaert_sats") or 0)
+    gesamt = int(los.get("sats") or 0)
+    return (
+        f"Davon durch die Börsenhistorie erklärt: {_btc(erklaert)} BTC "
+        f"von {_btc(gesamt)} BTC."
+    )
 
 
 def als_csv(report: dict, *, wallet_ersatz: str | None = None) -> bytes:
@@ -923,6 +1067,35 @@ def als_csv(report: dict, *, wallet_ersatz: str | None = None) -> bytes:
                 "ja" if los["frist_erfuellt"] else "nein",
                 los["grundlage"], los["lot_txid"], los["lot_vout"],
             ])
+        if any(los.get("boerse_lose") for los in vg["lose"]):
+            w.writerow([
+                "Börsenkauf", "Kaufdatum", "Uhrzeit", "Börse", "Art",
+                "Betrag BTC", "Betrag sats", "Einzelkaufpreis", "Kaufkosten",
+                "Währung", "On-Chain-Los", "Output",
+            ])
+            for los in vg["lose"]:
+                for zeile in los.get("boerse_lose") or []:
+                    w.writerow([
+                        "Börsenkauf",
+                        zeile.get("datum") or "",
+                        zeile.get("zeit") or "",
+                        zeile.get("boerse") or "",
+                        _boerse_art(zeile),
+                        _btc(int(zeile.get("sats") or 0)),
+                        zeile.get("sats") or 0,
+                        _fiat_de(zeile.get("einzelpreis")),
+                        _fiat_de(zeile.get("kosten")),
+                        zeile.get("waehrung") or "",
+                        los["lot_txid"],
+                        los["lot_vout"],
+                    ])
+                if los.get("boerse_lose"):
+                    w.writerow([
+                        "Börsenkauf Deckung",
+                        _deckungstext(los),
+                        los["lot_txid"],
+                        los["lot_vout"],
+                    ])
         if vg["inputs"]:
             w.writerow([
                 "On-Chain-Inputs der Einzahl-Tx", "Wallet", "Adresse",
@@ -1020,6 +1193,43 @@ def als_html(
             if vg.get("hypothese")
             else "Einzahl-/Veräußerungs-Transaktion"
         )
+        boerse_zeilen = "".join(
+            "<tr>"
+            f"<td>{esc(zeile.get('datum') or '')} {esc(zeile.get('zeit') or '')}</td>"
+            f"<td>{esc(zeile.get('boerse') or '')}</td>"
+            f"<td>{esc(_boerse_art(zeile))}</td>"
+            f"<td class='r mono'>{_btc(int(zeile.get('sats') or 0))}</td>"
+            f"<td class='r mono'>{esc(_fiat_de(zeile.get('einzelpreis')))}</td>"
+            f"<td class='r mono'>{esc(_fiat_de(zeile.get('kosten')))}</td>"
+            f"<td>{esc(zeile.get('waehrung') or '')}</td>"
+            f"<td class='mono voll'>{esc(los['lot_txid'])}:{los['lot_vout']}</td>"
+            "</tr>"
+            for los in vg["lose"]
+            for zeile in los.get("boerse_lose") or []
+        )
+        deckung = "".join(
+            f"<li>{esc(_deckungstext(los))} "
+            f"<span class='mono voll'>{esc(los['lot_txid'])}:{los['lot_vout']}</span></li>"
+            for los in vg["lose"]
+            if los.get("boerse_lose")
+        )
+        boerse_block = ""
+        if boerse_zeilen:
+            boerse_block = f"""
+  <h3>Börsenkäufe (Börsenbeleg, FIFO je Konto)</h3>
+  <p class="klein">Die On-Chain-Anschaffung oben bleibt unverändert.
+  Die Tabelle nennt die Käufe und Einzahlungen, die diese Lose laut
+  Börsenhistorie erklären.</p>
+  <table>
+    <thead><tr>
+      <th>Kauf</th><th>Börse</th><th>Art</th><th class="r">BTC</th>
+      <th class="r">Einzelkaufpreis</th><th class="r">Kaufkosten</th>
+      <th>Währung</th><th>On-Chain-Los</th>
+    </tr></thead>
+    <tbody>{boerse_zeilen}</tbody>
+  </table>
+  <ul class="klein">{deckung}</ul>
+"""
         vorgang_html.append(f"""
 <section class="vorgang">
   <h2>{esc(titel)}</h2>
@@ -1049,6 +1259,7 @@ def als_html(
     </tr></thead>
     <tbody>{los_zeilen or '<tr><td colspan="9">Keine Lose zugeordnet.</td></tr>'}</tbody>
   </table>
+  {boerse_block}
   <h3>On-Chain-Inputs dieser Einzahl-Tx</h3>
   <table>
     <thead><tr>
@@ -1162,8 +1373,8 @@ Haltefrist {report['haltefrist_jahre']} Jahr(e) · erstellt {esc(report['erstell
 
 <div class="hinweise"><ul>{hinweise}</ul>
 <p>Erzeugt mit SatSage aus lokal vorliegenden Wallet-/Cache-Daten.
-TxIDs und Adressen sind vollständig angegeben. Herkunft: on-chain Hop-Kette
-(keine Börsenbelege). PDF: Im Browser „Drucken → Als PDF sichern“.</p></div>
+TxIDs und Adressen sind vollständig angegeben. {"Herkunft: on-chain Hop-Kette; bestätigte Börsenauszahlungen zusätzlich als Börsenbeleg (FIFO je Konto, Einzelkaufpreis je Los). Die On-Chain-Anschaffung bleibt stehen." if _hat_boerse(report) else """Herkunft: on-chain Hop-Kette
+(keine Börsenbelege)."""} PDF: Im Browser „Drucken → Als PDF sichern“.</p></div>
 
 </body></html>
 """

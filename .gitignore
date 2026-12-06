@@ -12,6 +12,8 @@
 # App-Login-Hash (Argon2id/scrypt) — nie committen
 .satsage-password
 .satsage-password.tmp
+.satsage-touchid
+.satsage-touchid.*
 
 __pycache__/
 *.pyc
@@ -92,3 +94,20 @@ python3-tk_*.deb
 .env.*secrets
 .env.backup*
 exchange_reports/
+
+# Börsen-Exporte und private Daten (M0). Fixtures nur unter tests/fixtures/boerse/.
+# Laufprotokoll gehört nach logs/ (dort schon ignoriert). Eine Kopie im
+# Projektroot bleibt genauso außen.
+/boerse.log
+/*.csv
+/*.tsv
+/*.xlsx
+**/ledgers*.csv
+**/trades*.csv
+**/*statement*.csv
+**/*transaction*history*.csv
+doc/kraken-top.csv
+doc/kraken-sample.csv
+/privat/
+tests/privat/daten/
+!tests/fixtures/boerse/**
