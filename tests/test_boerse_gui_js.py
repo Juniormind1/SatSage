@@ -51,7 +51,7 @@ class BoerseGuiTest(unittest.TestCase):
         self.assertIn("Zuordnung startet…", js)
         self.assertIn("läuft noch", js)
         self.assertIn("10_000", js)
-        self.assertIn("Zuordnung fertig.", js)
+        self.assertIn("Zuordnung fertig: ${formatZahl(n || 0)} Zuweisungen.", js)
         self.assertIn("zuordnung-laeuft", js)
         self.assertIn("cursor: wait", (WEB / "style.css").read_text(encoding="utf-8"))
         log = (WEB / "log_i18n.js").read_text(encoding="utf-8")
