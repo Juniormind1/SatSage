@@ -10,12 +10,21 @@ Anlage der Fall ist oder erst in dem Moment, in dem ausgegeben wird:
   Pubkey erscheint erst im Witness des Spends.
 
 Der Bestand liest zusätzlich den vorhandenen Verlauf, ohne neue Netzabfrage.
-Ein früherer Spend derselben P2PKH- oder P2WPKH-Adresse stuft den heutigen
-UTXO auf ``schon_veroeffentlicht``. P2SH und P2WSH bleiben ``beim_ausgeben``:
-der Spend legt ein Skript offen, nicht zwingend einen einzelnen Pubkey.
+Ein früherer Spend derselben Adresse stuft den heutigen UTXO auf
+``schon_veroeffentlicht``. Das gilt für P2PKH und P2WPKH (der Pubkey steht im
+Witness bzw. in der scriptSig), für P2SH (Nested SegWit, P2SH-Multisig: das
+Redeem-Skript legt die Schlüssel offen) und für P2WSH (das Witness-Skript legt
+alle Schlüssel offen). Ist der Wrapper nicht sicher bestimmbar (ein P2WSH in
+einer Single-Sig-Wallet, ein P2SH in einer Wallet, die keines erzeugt), bleibt
+es ``unklar`` (gelb), statt zu raten.
 
-Fehlt die Verlaufsdatei, werden unbelegte P2PKH- und P2WPKH-UTXOs dieses
-Wallets ``nicht_geprueft``. Sonst gilt das nur für den Ausgang, dessen
+``latent``: Eine Hash-Adresse ohne früheren Spend, auf der mehr als ein UTXO
+liegt. Der Pubkey ist noch verborgen, aber der erste Teil-Spend dieser Adresse
+würde ihn für alle übrigen UTXOs offenlegen. Orange, zwischen Rot und Gelb.
+Nur mit fertigem Verlauf: ohne ihn bliebe offen, ob schon ein Spend lief.
+
+Fehlt die Verlaufsdatei, werden unbelegte Hash-UTXOs dieses Wallets
+``nicht_geprueft``. Sonst gilt das nur für den Ausgang, dessen
 Adresse noch nicht abgefragt wurde oder der im Verlauf fehlt. Ein
 abgebrochener Lauf färbt nur die noch nicht abgefragten Adressen gelb.
 Ein belegter früherer Spend bleibt ``schon_veroeffentlicht``, Taproot und
@@ -33,22 +42,26 @@ from embit.script import address_to_scriptpubkey
 
 STUFE_OFFEN = "offen"
 STUFE_VEROEFFENTLICHT = "schon_veroeffentlicht"
+STUFE_LATENT = "latent"
 STUFE_NICHT_GEPRUEFT = "nicht_geprueft"
 STUFE_UNKLAR = "unklar"
 STUFE_BEIM_AUSGEBEN = "beim_ausgeben"
 
-#: Rot zuerst, dann Gelb, Grün zuletzt. Gleich dringliche Stufen stehen
-#: nebeneinander; der Text der Zeile nennt den Grund.
+#: Rot zuerst, dann Orange (latent), Gelb, Grün zuletzt. Gleich dringliche
+#: Stufen stehen nebeneinander; der Text der Zeile nennt den Grund.
 STUFEN = (
     STUFE_OFFEN,
     STUFE_VEROEFFENTLICHT,
+    STUFE_LATENT,
     STUFE_NICHT_GEPRUEFT,
     STUFE_UNKLAR,
     STUFE_BEIM_AUSGEBEN,
 )
 
-#: Nur hier legt ein normaler Spend den Pubkey offen.
-TYPEN_PUBKEY_BEIM_SPEND = frozenset({"p2pkh", "p2wpkh"})
+#: Hier legt ein normaler Spend den Pubkey offen: scriptSig (P2PKH), Witness
+#: (P2WPKH), Redeem-Skript (P2SH: Nested SegWit, Multisig) oder Witness-Skript
+#: (P2WSH: alle Schlüssel der Multisig).
+TYPEN_PUBKEY_BEIM_SPEND = frozenset({"p2pkh", "p2wpkh", "p2sh", "p2wsh"})
 
 #: Deckel für die Liste im Ergebnis. Der Zähler ``weitere`` nennt den Rest.
 LISTE_DECKEL = 500
@@ -114,6 +127,16 @@ def _outpoint(eintrag: dict) -> str:
         f"{str(eintrag.get('txid') or '').lower()}:"
         f"{int(eintrag.get('vout') or 0)}"
     )
+
+
+def _utxos_je_adresse(utxos: list[dict]) -> dict[str, int]:
+    """Wie viele offene UTXOs liegen auf jeder Adresse?"""
+    zaehler: dict[str, int] = {}
+    for utxo in utxos:
+        adresse = str(utxo.get("address") or "").strip()
+        if adresse:
+            zaehler[adresse] = zaehler.get(adresse, 0) + 1
+    return zaehler
 
 
 def _offene_utxos(roh: list[dict] | None) -> list[dict]:
@@ -185,6 +208,25 @@ def ausgang_ungeprueft(
     return bool(adresse and adresse not in vertraut)
 
 
+def wrapper_sicher(typ: str, eintrag: Any = None) -> bool:
+    """
+    Legt ein Spend dieser Adresse in diesem Wallet sicher einen Pubkey offen?
+
+    P2PKH und P2WPKH ja. P2SH und P2WSH nur, wenn das Wallet solche Skripte
+    erzeugt: P2WSH nur bei Multisig, P2SH bei Multisig und Nested SegWit.
+    Nur ein ausdrücklicher Widerspruch macht es unsicher; fehlt die Angabe
+    am Eintrag, zählt die Adresse allein.
+    """
+    if typ == "p2wsh":
+        return getattr(eintrag, "is_multisig", None) is not False
+    if typ == "p2sh":
+        if getattr(eintrag, "is_multisig", None):
+            return True
+        art = str(getattr(eintrag, "script_type", "") or "").lower()
+        return art not in ("legacy", "segwit", "taproot")
+    return True
+
+
 def stufe_mit_historie(
     typ: str,
     skript_stufe: str,
@@ -192,16 +234,26 @@ def stufe_mit_historie(
     *,
     frueher_ausgegeben: set[str],
     luecke: bool,
+    sicher: bool = True,
+    auf_adresse: int = 1,
 ) -> str:
-    """Skript-Stufe, danach Verlauf. P2SH und P2WSH bleiben mild."""
+    """
+    Skript-Stufe, danach Verlauf.
+
+    Ein früherer Spend macht den UTXO rot (``schon_veroeffentlicht``), bei
+    unsicherem Wrapper gelb (``unklar``). Ohne Spend und mit fertigem Verlauf
+    ist eine Adresse mit mehr als einem UTXO ``latent``.
+    """
     if skript_stufe != STUFE_BEIM_AUSGEBEN:
         return skript_stufe
     if typ not in TYPEN_PUBKEY_BEIM_SPEND:
         return skript_stufe
     if adresse in frueher_ausgegeben:
-        return STUFE_VEROEFFENTLICHT
+        return STUFE_VEROEFFENTLICHT if sicher else STUFE_UNKLAR
     if luecke:
         return STUFE_NICHT_GEPRUEFT
+    if int(auf_adresse) >= 2:
+        return STUFE_LATENT
     return skript_stufe
 
 
@@ -221,6 +273,7 @@ def bestand(
     lade_verlauf: Callable[[str], dict | None] | None = None,
     on_progress: Callable[[str], None] | None = None,
     raise_if_cancelled: Callable[[], None] | None = None,
+    deckel: int | None = LISTE_DECKEL,
 ) -> dict:
     """
     Zählt den offenen Bestand aller Wallets nach Expositionsstufe.
@@ -228,7 +281,11 @@ def bestand(
     Quelle sind UTXO-Cache und, wo vorhanden, der Verlauf. Kein Netzzugriff.
     ``historie_offen`` ist wahr, sobald ein Wallet keine brauchbare
     Verlaufsdatei hat oder ein einzelner Ausgang darin fehlt.
-    ``stufen`` folgt :data:`STUFEN`, ``liste`` der Stufe, dann dem Betrag.
+    ``stufen`` folgt :data:`STUFEN`. ``gruppen`` fasst die UTXOs je Wallet und
+    Adresse zusammen (schlechteste Stufe, Summe, Anzahl, ``utxos``), sortiert
+    nach Stufe, dann Summe; ``liste`` ist dieselbe Auswahl als flache Liste.
+    *deckel* zählt Adressgruppen (Standard :data:`LISTE_DECKEL`); ``None``
+    liefert alle — der PSBT-Umzug rechnet seine roten UTXOs damit selbst nach.
     """
     wallets = list(eintraege or [])
     gesamt = max(1, len(wallets))
@@ -277,6 +334,7 @@ def bestand(
         if datei_luecke:
             historie_offen = True
         frueher = adressen_mit_frueherem_spend(roh, verlauf_eintraege)
+        je_adresse = _utxos_je_adresse(roh)
         for utxo in roh:
             luecke = datei_luecke or ausgang_ungeprueft(
                 utxo, verlauf_eintraege, geplant,
@@ -287,6 +345,8 @@ def bestand(
             stufe = stufe_mit_historie(
                 typ, skript_stufe, adresse.strip(),
                 frueher_ausgegeben=frueher, luecke=luecke,
+                sicher=wrapper_sicher(typ, eintrag),
+                auf_adresse=je_adresse.get(adresse.strip(), 1),
             )
             if stufe == STUFE_NICHT_GEPRUEFT:
                 historie_offen = True
@@ -308,7 +368,10 @@ def bestand(
 
     rang = {stufe: i for i, stufe in enumerate(STUFEN)}
     liste.sort(key=lambda e: (rang.get(e["stufe"], 99), -int(e["value_sats"] or 0)))
-    weitere = max(0, len(liste) - LISTE_DECKEL)
+    alle_gruppen = _gruppiere_nach_adresse(liste, rang)
+    grenze = len(alle_gruppen) if deckel is None else int(deckel)
+    gruppen = alle_gruppen[:grenze]
+    sichtbar = [u for g in gruppen for u in g["utxos"]]
     if on_progress:
         on_progress(
             f"{offen_anzahl} UTXO mit offenem Pubkey, {offen_sats} sats."
@@ -322,9 +385,53 @@ def bestand(
         "offen_sats": offen_sats,
         "historie_offen": historie_offen,
         "stufen": [summen[stufe] for stufe in STUFEN],
-        "liste": liste[:LISTE_DECKEL],
-        "weitere": weitere,
+        #: Die UTXOs der angezeigten Adressgruppen, gleiche Reihenfolge.
+        "liste": sichtbar,
+        "weitere": len(liste) - len(sichtbar),
+        #: Eine Gruppe je (Wallet, Adresse); bei „Adressweise“ genau eine PSBT.
+        "gruppen": gruppen,
+        "gruppen_gesamt": len(alle_gruppen),
+        "gruppen_weitere": max(0, len(alle_gruppen) - len(gruppen)),
     }
+
+
+def _gruppiere_nach_adresse(liste: list[dict], rang: dict[str, int]) -> list[dict]:
+    """
+    Fasst die UTXOs je (Wallet, Adresse) zusammen.
+
+    Kopfzeile: schlechteste Stufe der UTXOs, Summe, Anzahl. Ein Ausgang ohne
+    Adresse (bare P2PK) bleibt eine Gruppe für sich. Die UTXOs einer Gruppe
+    stehen nach Betrag absteigend, die Gruppen nach Stufe, dann Summe.
+    """
+    gruppen: dict[tuple, dict] = {}
+    for utxo in liste:
+        adresse = str(utxo.get("address") or "").strip()
+        schluessel = (
+            (utxo["wallet_id"], adresse) if adresse
+            else (utxo["wallet_id"], "", utxo["txid"], utxo["vout"])
+        )
+        gruppe = gruppen.get(schluessel)
+        if gruppe is None:
+            gruppe = gruppen[schluessel] = {
+                "wallet": utxo["wallet"],
+                "wallet_id": utxo["wallet_id"],
+                "address": adresse,
+                "typ": utxo["typ"],
+                "stufe": utxo["stufe"],
+                "sats": 0,
+                "anzahl": 0,
+                "utxos": [],
+            }
+        gruppe["utxos"].append(utxo)
+        gruppe["anzahl"] += 1
+        gruppe["sats"] += int(utxo["value_sats"] or 0)
+        if rang.get(utxo["stufe"], 99) < rang.get(gruppe["stufe"], 99):
+            gruppe["stufe"] = utxo["stufe"]
+    ergebnis = list(gruppen.values())
+    for g in ergebnis:
+        g["utxos"].sort(key=lambda e: -int(e["value_sats"] or 0))
+    ergebnis.sort(key=lambda g: (rang.get(g["stufe"], 99), -g["sats"]))
+    return ergebnis
 
 
 def _verlauf_teile(
@@ -346,6 +453,7 @@ def gelbe_adressen(utxos: list[dict] | None, verlauf: dict | None) -> list[str]:
     roh = _offene_utxos(utxos)
     eintraege, vertraut, datei_luecke = _verlauf_teile(roh, verlauf)
     frueher = adressen_mit_frueherem_spend(roh, eintraege)
+    je_adresse = _utxos_je_adresse(roh)
     gesehen: list[str] = []
     for utxo in roh:
         luecke = datei_luecke or ausgang_ungeprueft(utxo, eintraege, vertraut)
@@ -354,6 +462,7 @@ def gelbe_adressen(utxos: list[dict] | None, verlauf: dict | None) -> list[str]:
         stufe = stufe_mit_historie(
             typ, skript_stufe, adresse,
             frueher_ausgegeben=frueher, luecke=luecke,
+            auf_adresse=je_adresse.get(adresse, 1),
         )
         if stufe == STUFE_NICHT_GEPRUEFT and adresse and adresse not in gesehen:
             gesehen.append(adresse)

@@ -10,6 +10,7 @@ import main
 from core.quanten_exposition import (
     LISTE_DECKEL,
     STUFE_BEIM_AUSGEBEN,
+    STUFE_LATENT,
     STUFE_NICHT_GEPRUEFT,
     STUFE_OFFEN,
     STUFE_UNKLAR,
@@ -19,6 +20,8 @@ from core.quanten_exposition import (
     klassifiziere_adresse,
     klassifiziere_script,
     pruefe_adresse,
+    stufe_mit_historie,
+    wrapper_sicher,
 )
 from httpserver.api.tools import api_tools_quanten_adresse
 from tests.fixtures import BIP84_RECEIVE_0
@@ -194,15 +197,92 @@ class TestBestand(unittest.TestCase):
         self.assertEqual(leer["gesamt_anzahl"], 0)
         self.assertEqual(leer["wallets"], 1)
 
-    def test_deckel_der_liste(self):
+    def test_deckel_gilt_fuer_adressgruppen(self):
+        adressen = [
+            p2tr(ec.PrivateKey((i + 1).to_bytes(32, "big")).get_public_key()).address()
+            for i in range(LISTE_DECKEL + 7)
+        ]
+        cache = {"xpub-test": [
+            {"address": a, "value": 1, "txid": f"{i:04x}", "vout": 0}
+            for i, a in enumerate(adressen)
+        ]}
+        ergebnis = self._lauf(cache)
+        self.assertEqual(len(ergebnis["gruppen"]), LISTE_DECKEL)
+        self.assertEqual(ergebnis["gruppen_weitere"], 7)
+        self.assertEqual(ergebnis["gruppen_gesamt"], LISTE_DECKEL + 7)
+        self.assertEqual(len(ergebnis["liste"]), LISTE_DECKEL)
+        self.assertEqual(ergebnis["weitere"], 7)
+        self.assertEqual(ergebnis["offen_anzahl"], LISTE_DECKEL + 7)
+
+    def test_mehrere_utxos_einer_adresse_sind_eine_gruppe(self):
+        """Viele UTXOs auf einer Adresse zählen für den Deckel nur einmal."""
         cache = {"xpub-test": [
             {"address": P2TR, "value": 1, "txid": f"{i:04x}", "vout": 0}
             for i in range(LISTE_DECKEL + 7)
         ]}
         ergebnis = self._lauf(cache)
-        self.assertEqual(len(ergebnis["liste"]), LISTE_DECKEL)
-        self.assertEqual(ergebnis["weitere"], 7)
-        self.assertEqual(ergebnis["offen_anzahl"], LISTE_DECKEL + 7)
+        self.assertEqual(len(ergebnis["gruppen"]), 1)
+        self.assertEqual(ergebnis["gruppen"][0]["anzahl"], LISTE_DECKEL + 7)
+        self.assertEqual(ergebnis["gruppen_weitere"], 0)
+        self.assertEqual(ergebnis["weitere"], 0)
+
+    def test_gruppen_kopfzeile_schlechteste_stufe_summe_anzahl(self):
+        """Eine Adresse mit rotem und grünem UTXO ist als Gruppe rot."""
+        cache = {"xpub-test": [
+            {"address": P2WPKH, "value": 1_000, "txid": "a1", "vout": 0},
+            {"address": P2WPKH, "value": 4_000, "txid": "a2", "vout": 1},
+            {"address": P2WPKH_B, "value": 700, "txid": "b1", "vout": 0},
+            {"address": P2TR, "value": 50, "txid": "t1", "vout": 0},
+            {"address": "", "value": 9, "txid": "p1", "vout": 0},
+            {"address": "", "value": 8, "txid": "p2", "vout": 1},
+        ]}
+        extra = [
+            {"address": P2WPKH, "txid": "alt", "vout": 0, "spent": True},
+            {"address": P2WPKH, "txid": "a1", "vout": 0, "spent": False},
+            {"address": P2WPKH, "txid": "a2", "vout": 1, "spent": False},
+            {"address": P2WPKH_B, "txid": "b1", "vout": 0, "spent": False},
+            {"address": P2TR, "txid": "t1", "vout": 0, "spent": False},
+        ]
+        verlauf = {"xpub-test": self._verlauf(
+            P2WPKH, txid="a1", extra=extra, geplant=[P2WPKH, P2WPKH_B, P2TR],
+        )}
+        ergebnis = self._lauf(cache, verlauf=verlauf)
+        gruppen = ergebnis["gruppen"]
+        je_adresse = {g["address"]: g for g in gruppen if g["address"]}
+        g = je_adresse[P2WPKH]
+        self.assertEqual(
+            (g["stufe"], g["sats"], g["anzahl"], g["wallet"], g["typ"]),
+            (STUFE_VEROEFFENTLICHT, 5_000, 2, "Cold Storage", "p2wpkh"),
+        )
+        # UTXOs der Gruppe: größter Betrag zuerst.
+        self.assertEqual([u["txid"] for u in g["utxos"]], ["a2", "a1"])
+        self.assertEqual(je_adresse[P2WPKH_B]["stufe"], STUFE_BEIM_AUSGEBEN)
+        # Bare P2PK ohne Adresse: jeder Ausgang eine eigene Gruppe.
+        ohne = [g for g in gruppen if not g["address"]]
+        self.assertEqual(len(ohne), 2)
+        # Rot vor Grün; innerhalb derselben Stufe die größere Summe zuerst.
+        reihenfolge = [g["stufe"] for g in gruppen]
+        self.assertEqual(reihenfolge, sorted(
+            reihenfolge, key=lambda x: __import__(
+                "core.quanten_exposition", fromlist=["STUFEN"]).STUFEN.index(x),
+        ))
+        self.assertEqual(
+            sum(g["anzahl"] for g in gruppen), ergebnis["gesamt_anzahl"],
+        )
+
+    def test_gruppe_mit_latenten_utxos(self):
+        cache = {"xpub-test": [
+            {"address": P2WPKH, "value": 1_000, "txid": "a1", "vout": 0},
+            {"address": P2WPKH, "value": 2_000, "txid": "a2", "vout": 1},
+        ]}
+        extra = [{"address": P2WPKH, "txid": "a2", "vout": 1, "spent": False}]
+        verlauf = {"xpub-test": self._verlauf(
+            P2WPKH, txid="a1", extra=extra, geplant=[P2WPKH],
+        )}
+        ergebnis = self._lauf(cache, verlauf=verlauf)
+        self.assertEqual(len(ergebnis["gruppen"]), 1)
+        g = ergebnis["gruppen"][0]
+        self.assertEqual((g["stufe"], g["anzahl"], g["sats"]), (STUFE_LATENT, 2, 3_000))
 
     def test_fertiger_verlauf_bleibt_mild(self):
         cache = {"xpub-test": [
@@ -240,8 +320,116 @@ class TestBestand(unittest.TestCase):
         stufen = {zeile["address"]: zeile["stufe"] for zeile in ergebnis["liste"]}
         self.assertEqual(stufen[P2WPKH], STUFE_VEROEFFENTLICHT)
         self.assertEqual(stufen[P2PKH], STUFE_VEROEFFENTLICHT)
-        self.assertEqual(stufen[P2SH], STUFE_BEIM_AUSGEBEN)
+        # Nested SegWit: das Redeem-Skript legt den Pubkey beim Spend offen.
+        self.assertEqual(stufen[P2SH], STUFE_VEROEFFENTLICHT)
         self.assertFalse(ergebnis["historie_offen"])
+
+    def test_p2wsh_multisig_nach_spend_rot(self):
+        cache = {"xpub-test": [
+            {"address": P2WSH, "value": 5_000, "txid": "neu", "vout": 0},
+        ]}
+        extra = [
+            {"address": P2WSH, "txid": "alt", "vout": 0, "spent": True},
+            {"address": P2WSH, "txid": "neu", "vout": 0, "spent": False},
+        ]
+        verlauf = {"xpub-test": self._verlauf(
+            P2WSH, txid="alt", spent=True, extra=extra, geplant=[P2WSH],
+        )}
+        ergebnis = self._lauf(cache, verlauf=verlauf)
+        self.assertEqual(ergebnis["liste"][0]["stufe"], STUFE_VEROEFFENTLICHT)
+
+    def test_unsicherer_wrapper_nach_spend_ist_gelb(self):
+        """P2WSH in einer Single-Sig-Wallet ist kein Wallet-Skript: nicht raten."""
+        class _Single(_Eintrag):
+            is_multisig = False
+            script_type = "segwit"
+
+        cache = {"xpub-test": [
+            {"address": P2WSH, "value": 900, "txid": "neu", "vout": 0},
+            {"address": P2SH, "value": 800, "txid": "sh", "vout": 0},
+        ]}
+        extra = [
+            {"address": P2WSH, "txid": "alt", "vout": 0, "spent": True},
+            {"address": P2WSH, "txid": "neu", "vout": 0, "spent": False},
+            {"address": P2SH, "txid": "alts", "vout": 0, "spent": True},
+            {"address": P2SH, "txid": "sh", "vout": 0, "spent": False},
+        ]
+        verlauf = {"xpub-test": self._verlauf(
+            P2WSH, txid="alt", spent=True, extra=extra, geplant=[P2WSH, P2SH],
+        )}
+        ergebnis = self._lauf(cache, [_Single("Einzel")], verlauf)
+        stufen = {z["address"]: z["stufe"] for z in ergebnis["liste"]}
+        self.assertEqual(stufen[P2WSH], STUFE_UNKLAR)
+        self.assertEqual(stufen[P2SH], STUFE_UNKLAR)
+        self.assertTrue(wrapper_sicher("p2wpkh", _Single("x")))
+        self.assertFalse(wrapper_sicher("p2wsh", _Single("x")))
+        self.assertTrue(wrapper_sicher("p2wsh", _Eintrag("x")))
+
+    def test_ohne_verlauf_sind_p2sh_und_p2wsh_nicht_geprueft(self):
+        cache = {"xpub-test": [
+            {"address": P2SH, "value": 300, "txid": "sh", "vout": 0},
+            {"address": P2WSH, "value": 400, "txid": "ws", "vout": 0},
+        ]}
+        ergebnis = self._lauf(cache)
+        for zeile in ergebnis["liste"]:
+            self.assertEqual(zeile["stufe"], STUFE_NICHT_GEPRUEFT)
+
+    def test_latent_mehrere_utxos_auf_unbenutzter_adresse(self):
+        cache = {"xpub-test": [
+            {"address": P2WPKH, "value": 1_000, "txid": "a1", "vout": 0},
+            {"address": P2WPKH, "value": 2_000, "txid": "a2", "vout": 1},
+            {"address": P2WPKH_B, "value": 700, "txid": "b1", "vout": 0},
+        ]}
+        extra = [
+            {"address": P2WPKH, "txid": "a2", "vout": 1, "spent": False},
+            {"address": P2WPKH_B, "txid": "b1", "vout": 0, "spent": False},
+        ]
+        verlauf = {"xpub-test": self._verlauf(
+            P2WPKH, txid="a1", extra=extra, geplant=[P2WPKH, P2WPKH_B],
+        )}
+        ergebnis = self._lauf(cache, verlauf=verlauf)
+        stufen = {z["txid"]: z["stufe"] for z in ergebnis["liste"]}
+        self.assertEqual(stufen["a1"], STUFE_LATENT)
+        self.assertEqual(stufen["a2"], STUFE_LATENT)
+        self.assertEqual(stufen["b1"], STUFE_BEIM_AUSGEBEN)
+        summen = {s["stufe"]: s for s in ergebnis["stufen"]}
+        self.assertEqual(summen[STUFE_LATENT]["anzahl"], 2)
+        self.assertEqual(summen[STUFE_LATENT]["sats"], 3_000)
+
+    def test_latent_nie_ohne_fertigen_verlauf_und_nie_nach_spend(self):
+        cache = {"xpub-test": [
+            {"address": P2WPKH, "value": 1_000, "txid": "a1", "vout": 0},
+            {"address": P2WPKH, "value": 2_000, "txid": "a2", "vout": 1},
+        ]}
+        ohne = self._lauf(cache)
+        self.assertTrue(all(
+            z["stufe"] == STUFE_NICHT_GEPRUEFT for z in ohne["liste"]
+        ))
+        extra = [
+            {"address": P2WPKH, "txid": "a2", "vout": 1, "spent": False},
+            {"address": P2WPKH, "txid": "alt", "vout": 0, "spent": True},
+        ]
+        verlauf = {"xpub-test": self._verlauf(
+            P2WPKH, txid="a1", extra=extra, geplant=[P2WPKH],
+        )}
+        spaeter = self._lauf(cache, verlauf=verlauf)
+        self.assertTrue(all(
+            z["stufe"] == STUFE_VEROEFFENTLICHT for z in spaeter["liste"]
+        ))
+
+    def test_latent_reihenfolge_und_taproot_unberuehrt(self):
+        self.assertTrue(
+            __import__("core.quanten_exposition", fromlist=["STUFEN"]).STUFEN.index(STUFE_LATENT)
+            > 1
+        )
+        self.assertEqual(stufe_mit_historie(
+            "p2tr", STUFE_OFFEN, "x", frueher_ausgegeben=set(), luecke=False,
+            auf_adresse=3,
+        ), STUFE_OFFEN)
+        self.assertEqual(stufe_mit_historie(
+            "p2wpkh", STUFE_BEIM_AUSGEBEN, "x", frueher_ausgegeben=set(),
+            luecke=False, auf_adresse=1,
+        ), STUFE_BEIM_AUSGEBEN)
 
     def test_luecke_trifft_nur_den_fehlenden_ausgang(self):
         """Ein neuer UTXO ohne Verlaufszeile lässt die abgefragten Ausgänge stehen."""
