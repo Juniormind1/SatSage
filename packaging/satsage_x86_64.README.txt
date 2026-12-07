@@ -1,7 +1,7 @@
 SatSage StartOS sideload package (x86_64)
 
 File: satsage_x86_64.s9pk
-SHA-256: 183c5a3ddae1491d7f88f931f7572411ec267d67d9e9fd4f47c12f8d1a6ac6fb
+SHA-256: ef589cbc7eef99fcda073acd02547a33398585aadaf80d1ab14797013902baeb
 Version: 1.0.3 (app) / package 1.0.3:0
 
 Sideload: StartOS web UI → Sideload → select this .s9pk.

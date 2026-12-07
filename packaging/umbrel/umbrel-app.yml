@@ -2,7 +2,7 @@ manifestVersion: 1
 id: satsage
 category: bitcoin
 name: SatSage
-version: "1.0.2"
+version: "1.0.3"
 tagline: Know your sats — on-chain holding periods for tax and overview
 description: >-
   SatSage analyses your XPUB wallets and reconstructs when your sats entered or
@@ -55,14 +55,14 @@ description: >-
   from the public sources listed above. Public fallbacks for prices, e-mail
   notifications and the optional LLM assistant are switched off by default.
 releaseNotes: >-
-  SatSage 1.0.2. Masked fields (login, setup, app password, SMTP password,
-  LLM key, data source secrets) get an eye button to show and hide the
-  value. The navigation stays pinned by default when the window is wide
-  enough. After a history scan, "Already spent" appears under the UTXOs
-  without reopening the wallet. libbitcoin: the native query stays on with
-  store.address and no longer connects to the other port once one answers.
-  The transaction cache writes atomically, so batch transactions keep their
-  bundle reliably.
+  SatSage 1.0.3. The quantum exposure card shows which UTXOs have a visible
+  public key: red, latent (several UTXOs on a never-spent address), yellow
+  (history incomplete) and green. After a spend, nested SegWit and P2WSH
+  multisig count as red too. The list is grouped by address. New button
+  PSBT: moves all red UTXOs to fresh addresses of the same wallet, per
+  address or per wallet, as unsigned PSBTs with RBF. The quantum exposure
+  display is also tested on mainnet. Hot release for urgency: the PSBT move
+  is tested on regtest only, not with real wallets or hardware wallets.
 
 developer: Juniormind1
 website: https://github.com/Juniormind1/SatSage

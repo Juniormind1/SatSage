@@ -7,7 +7,7 @@ services:
       APP_PORT: 8730
 
   web:
-    image: ghcr.io/juniormind1/satsage:1.0.2@sha256:55751593db34591f5225da0c77d9b378a64267e4cee496015b2d2ce31805914a
+    image: ghcr.io/juniormind1/satsage:1.0.3@sha256:1b08567284bced6362e05a3b4175f6e4e60cf2f07335edc19ed0540529d1872d
     user: "1000:1000"
     restart: on-failure
     stop_grace_period: 1m
